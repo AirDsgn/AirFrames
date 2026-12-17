@@ -1,0 +1,14 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.xmp -text
+*.wasm binary
+*.onnx binary
+*.woff2 binary
+*.icc binary
+*.icns binary
+*.png binary
+*.jpg binary
+*.gz binary
+original/AirNotes.html -text

@@ -1,0 +1,12 @@
+# Linux, CPython 3.12. Only the test bench imports these packages.
+playwright==1.62.0
+pillow==13.0.0
+numpy==2.3.5
+tifffile==2026.12.12
+imagecodecs==2026.11.11
+psutil==7.2.2
+onnx==1.18.0
+onnxruntime==1.32.0
+rawpy==0.28.0
+protobuf==7.37.0
+

@@ -1,0 +1,256 @@
+import {contact} from '../engine/contact.js';
+import {developViewport} from '../engine/viewport.js';
+import {createRenderer} from '../engine/render.js';
+import {decode,readMetadata,embeddedPreview,rawTypes,extension} from '../engine/decode.js';
+import {defaults} from '../core/settings.js';
+import {fullRect,sizeOf,fitSize} from '../engine/geometry.js';
+import {neutralFromSample} from '../engine/math.js';
+import {applyXMP} from '../xmp/presets.js';
+import {NeuralEngine} from '../engine/onnx.js';
+import {renderExport} from '../engine/export.js';
+import {crc32} from '../core/archive.js';
+import {writeProxy,readProxy,proxyBound} from '../engine/proxies.js';
+
+let renderer, originalDirectory;
+const network=new NeuralEngine();
+const lru=new Map();
+const budget=192*1024**2;
+let retained=0;
+// One pair of linear endpoints for the split view. Moving the handle needs
+// only the final display shader, even with a large ONNX network.
+let comparison,comparisonHits=0,frameHistogram;
+function clearComparison(){
+  if(!comparison)return;
+  renderer.gpu.release(comparison.target);
+  renderer.gpu.release(comparison.compare);
+  comparison=null;
+}
+function evict(id) {
+  const entry=lru.get(id);
+  if(!entry) return;
+  if(comparison?.id===id)clearComparison();
+  lru.delete(id);
+  for(const key of ['source','proxy','mini','board']) if(entry[key]) {
+    retained-=entry[key].size+(entry[key].response?.size||0);
+    if(renderer.stages.source===entry[key])renderer.stages.clear();
+    renderer.gpu.destroy(entry[key]);
+  }
+}
+function trim(keep=new Set()) {
+  clearComparison();
+  if(frameHistogram&&!keep.has(frameHistogram.id))frameHistogram=null;
+  for(const id of [...lru.keys()]) if(!keep.has(id)) evict(id);
+  renderer?.gpu.trim();
+  if(!keep.size) network.clearCache();
+}
+async function original(data) {
+  if(data.file) return data.file;
+  originalDirectory??=await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
+  return (await originalDirectory.getFileHandle(data.id)).getFile();
+}
+async function prepare(data,level,signal) {
+  const entry=lru.get(data.id)||{};
+  const small=level==='board'||level==='mini';
+  if(small&&!entry.board) {
+    entry.board=await readProxy(data,renderer.gpu);
+    if(entry.board)retained+=entry.board.size;
+  }
+  if(!entry.source&&(!small||!entry.board)) {
+    const file=await original(data);
+    signal({phase:'decoding'});
+    const frame=await decode(file,data.name,{meta:data.meta});
+    const source=await renderer.gpu.upload(frame);
+    entry.source=source;
+    retained+=source.size+(source.response?.size||0);
+  }
+  lru.delete(data.id);
+  lru.set(data.id,entry);
+  const src=small&&entry.board?entry.board:entry.source;
+  if(level==='proxy' && Math.max(src.w,src.h)<=1350) level='source';
+  if(!entry[level]){
+    const base=level==='mini'&&entry.proxy?entry.proxy:src;
+    entry[level]=renderer.makeProxy(base,level==='mini'?220:level==='board'?proxyBound:1320);
+    retained+=entry[level].size;
+  }
+  while(retained>budget&&lru.size>1) evict(lru.keys().next().value);
+  return entry[level];
+}
+async function thumbnail(source,state,limit=proxyBound) {
+  const {w,h}=sizeOf(source.meta,state.crop);
+  const dims=fitSize(w,h,limit);
+  const {target}=await renderer.develop(source,state,{...dims,network});
+  try {
+    const canvas=renderer.display(target);
+    return await canvas.convertToBlob({type:'image/webp',quality:.91});
+  } finally {renderer.gpu.release(target);}
+}
+async function indexFile(data,signal) {
+  const {file,name}=data;
+  const meta=await readMetadata(file);
+  if(data.embeddedSize)meta.previewBytes=data.embeddedSize;
+  else if(rawTypes.includes(extension(name))||/\.jpe?g$/i.test(name)) {
+    const cover=await embeddedPreview(file);
+    if(cover) {meta.previewBytes=cover.size;signal({phase:'preview',cover,meta});}
+  }
+  renderer??=await createRenderer({lazy:true});
+  const frame=await decode(file,name,{meta});
+  signal({phase:'rendering',meta:frame.meta});
+  const src=await renderer.gpu.upload(frame);
+  let proxy;
+  try {
+    const state=defaults(frame.meta);
+    // Report only completed stripes. A fence confirms their GPU work,
+    // the final readback in writeProxy confirms the remaining rows.
+    let mark=0;
+    proxy=await renderer.indexedProxy(src,proxyBound,(rows,height)=>{
+      const step=Math.floor(rows*5/height);
+      if(step<=mark)return;
+      mark=step;signal({phase:'rows',rows,height});
+    });
+    frame.meta.proxy=await writeProxy(data.id,renderer.gpu,proxy);
+    signal({phase:'rows',rows:proxy.h,height:proxy.h});
+    const thumb=await thumbnail(proxy,state);
+    return {meta:frame.meta,state,thumb};
+  } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
+}
+async function work(kind,data,signal,check) {
+  if(kind==='contact') return (await contact(data.file))||{};
+  if(kind==='model') {
+    try {
+      await network.open({model:data.id,provider:'wasm'},data.file);
+      return network.schema;
+    } finally {await network.dispose();}
+  }
+  if(kind==='release') {
+    trim(new Set(data.ids||[]));
+    if(!data.ids?.length) await network.dispose();
+    return {retained};
+  }
+  if(kind==='index')return await indexFile(data,signal);
+  renderer??=await createRenderer({lazy:true});
+  const gpu=renderer.gpu;
+  if(kind==='stats') return {...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison};
+  const {id,state:s}=data;
+  if(kind==='export'||kind==='thumbnail') {
+    const source=await prepare(data,kind==='export'?'source':'board',signal);
+    try {
+      if(kind==='thumbnail') return {thumb:await thumbnail(source,s)};
+      const result=await renderExport(renderer,source,s,data.options,network,fraction=>signal({phase:'tiles',fraction}));
+      const crc=data.options.archive?await crc32(result.blob):undefined;
+      return {...result,crc,stats:gpu.stats(),provider:network.provider};
+    } finally {evict(id);network.clearCache();gpu.trim(24*1024**2);}
+  }
+  if(kind==='cover') {
+    const source=await prepare(data,'board',signal);
+    return {thumb:await thumbnail(source,s)};
+  }
+  if(kind==='presets') {
+    const source=await prepare(data,'mini',signal);
+    const thumbs=[];
+    for(const preset of data.presets) {
+      check();
+      const settings=applyXMP(s,preset,source.meta);
+      thumbs.push({id:preset.id,blob:await thumbnail(source,settings,164)});
+    }
+    return thumbs;
+  }
+  if(kind==='pick') {
+    const source=await prepare(data,'source',signal);
+    return neutralFromSample(renderer.sample(source,s.crop,data.x,data.y),source.meta);
+  }
+  if(kind==='render') {
+    const {w,h,rect=fullRect(),split=0,warnings=0,noiseBefore=false}=data;
+    const extent=Math.max(w/(s.crop.w*rect.w),h/(s.crop.h*rect.h));
+    const level=data.native?'source':extent<=proxyBound?'board':extent<=1550?'proxy':'source';
+    const source=await prepare(data,level,signal);
+    const opts={w,h,rect,network,before:split>0&&!noiseBefore,noiseBefore,
+      cacheKey:JSON.stringify([id,source.w,source.h,w,h,s.crop,rect]),
+      progress:(index,total)=>{check();signal({phase:'inference',index,total});}};
+    check();
+    if(s.neural.engine!=='onnx'||(!s.LuminanceSmoothing&&!s.ColorNoiseReduction))network.clearCache();
+    const pairKey=JSON.stringify([opts.cacheKey,level,data.native,noiseBefore,s]);
+    const hit=comparison?.key===pairKey;
+    if(!hit)clearComparison();
+    const {target,compare}=hit?comparison:data.native?await developViewport(renderer,source,s,opts):await renderer.develop(source,s,opts);
+    if(hit)comparisonHits++;
+    try {
+      const partial=rect.w<.999999||rect.h<.999999;
+      const whole=partial&&data.histogram==='frame';
+      let hist=null;
+      if(data.histogram!==false){
+        const key=JSON.stringify([id,s]);
+        if(whole&&frameHistogram?.key===key)hist=frameHistogram.bins.slice();
+        else if(whole){
+          const proxy=await prepare(data,'board',signal);
+          const size=sizeOf(source.meta,s.crop);
+          const small=await renderer.develop(proxy,s,{...fitSize(size.w,size.h,300,215),network});
+          try{hist=renderer.histogram(small.target);}
+          finally{gpu.release(small.target);}
+        }else hist=comparison?.hist?.slice()||renderer.histogram(target);
+        if(!partial||whole)frameHistogram={id,key,bins:hist.slice()};
+      }
+      const bitmap=await renderer.bitmap(target,{compare,split,warnings});
+      if(split&&compare&&!hit&&target.size+compare.size<=128*1024**2)
+        comparison={key:pairKey,id,target,compare,hist:whole?null:hist?.slice()};
+      return {bitmap,hist,provider:network.provider,stats:{...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison,
+        input:source.format,level,originalFormat:lru.get(id)?.source?.format||null}};
+    } catch(error){clearComparison();throw error;}
+    finally {
+      if(!split)clearComparison();
+      if(!comparison){gpu.release(target);gpu.release(compare);}
+      gpu.trim(72*1024**2);
+    }
+  }
+  throw new Error('Неизвестная операция '+kind);
+}
+
+let restores=0;
+async function discardLostContext() {
+  if(!renderer?.gpu.gl.isContextLost())return false;
+  trim();
+  renderer.dispose();
+  renderer=null;
+  frameHistogram=null;
+  retained=0;
+  await network.dispose().catch(()=>{});
+  restores++;
+  return true;
+}
+async function perform(kind,payload,signal,check) {
+  // A suspended browser can evict WebGL between two edits. Reopen the
+  // original via OPFS on the next request. A mid-frame loss also permits
+  // one replay of read-only work. Never replay a byte stream or file write.
+  await discardLostContext();
+  for(let attempt=0;;attempt++) {
+    check();
+    try {
+      const value=await work(kind,payload,signal,check);
+      if(renderer?.gpu.gl.isContextLost()) {
+        value.bitmap?.close();
+        throw new Error('Потерян контекст WebGL при обработке кадра');
+      }
+      if(value.stats)value.stats.restores=restores;
+      return value;
+    } catch(error) {
+      if(!await discardLostContext() || attempt || error.name==='AbortError' ||
+        !['render','cover','presets','pick','thumbnail','stats'].includes(kind)) throw error;
+    }
+  }
+}
+let chain=Promise.resolve();
+self.onmessage=({data:{seq,kind,payload,stop}})=>{
+  const check=()=>{
+    if(stop&&Atomics.load(stop,0))throw new DOMException('Заменено новым запросом','AbortError');
+  };
+  chain=chain.then(async()=>{
+    try {
+      const value=await perform(kind,payload,info=>self.postMessage({seq,info}),check);
+      const transfer=[];
+      if(value.bitmap) transfer.push(value.bitmap);
+      if(value.hist) transfer.push(value.hist.buffer);
+      self.postMessage({seq,value},transfer);
+    } catch(error) {
+      self.postMessage({seq,error:error?.message||String(error),name:error?.name||'Error'});
+    }
+  });
+};

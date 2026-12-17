@@ -1,0 +1,81 @@
+"""Package native artifacts and verify names, archive integrity and execution bits."""
+import hashlib
+import stat
+import tarfile
+import zipfile
+from pathlib import Path
+from stage import APP, ROOT
+
+OUT = ROOT / "dist/release"
+
+def documents():
+    for name in ("LICENSE", "THIRD_PARTY.md","QUICKSTART.md"):
+        yield name, ROOT/name, False
+    for p in sorted((ROOT/"licenses").iterdir()):
+        if p.is_file():
+            yield "licenses/"+p.name,p,False
+    # LibRaw CDDL source and wrapper travel with every platform release.
+    for p in sorted((ROOT/"wasm/src").iterdir()):
+        if p.name in ("libraw.tar.gz","decoder.cpp","build.sh"):
+            yield "wasm/src/"+p.name,p,False
+
+def verify_name(name, seen, path):
+    if (name.startswith("/") or "\\" in name or ".." in name.split("/") or name in seen
+            or path.is_symlink() or not path.is_file()):
+        raise ValueError(f"Bad archive entry {name}")
+    seen.add(name)
+
+def write_archive(name, members, *, tar=False):
+    OUT.mkdir(exist_ok=True,parents=True)
+    file=OUT/(APP+"-"+name+(".tar.gz" if tar else ".zip"))
+    rows=list(members)
+    seen=set()
+    for entry,path,_ in rows:
+        verify_name(entry,seen,path)
+    if tar:
+        with tarfile.open(file,"w:gz",compresslevel=6) as archive:
+            for entry,path,run in rows:
+                info=tarfile.TarInfo(entry)
+                info.mode=0o755 if run else 0o644
+                info.size=path.stat().st_size
+                with path.open("rb") as src:
+                    archive.addfile(info, src)
+        with tarfile.open(file,"r:gz") as archive:
+            if set(archive.getnames())!=seen:
+                raise RuntimeError("tar member mismatch")
+            for entry,path,run in rows:
+                member=archive.getmember(entry)
+                if (bool(member.mode & 0o111)!=run or
+                        archive.extractfile(member).read()!=path.read_bytes()):
+                    raise RuntimeError("Damaged archive entry: "+entry)
+    else:
+        with zipfile.ZipFile(file,"w") as archive:
+            for entry,path,run in rows:
+                info=zipfile.ZipInfo(entry,(2026,1,1,0,0,0))
+                info.create_system=3
+                info.external_attr=(stat.S_IFREG | (0o755 if run else 0o644))<<16
+                archive.writestr(info,path.read_bytes(),zipfile.ZIP_DEFLATED,compresslevel=6)
+        with zipfile.ZipFile(file) as archive:
+            if set(archive.namelist())!=seen:
+                raise RuntimeError("ZIP member mismatch")
+            for entry,path,run in rows:
+                if (bool((archive.getinfo(entry).external_attr>>16)&0o111)!=run or
+                        archive.read(entry)!=path.read_bytes()):
+                    raise RuntimeError("Damaged archive entry: "+entry)
+    print(hashlib.sha256(file.read_bytes()).hexdigest(),file.name,flush=True)
+
+def package(target,binaries,application):
+    if target=="darwin":
+        rows=list(documents())
+        for path in sorted(application.rglob("*")):
+            if path.is_file():
+                rows.append((path.relative_to(application.parent).as_posix(),path,
+                             path==application/"Contents"/"MacOS"/APP))
+        write_archive("macOS",rows)
+        return
+    for arch,path in binaries.items():
+        name=("Windows" if target=="windows" else "Linux")+("-ARM64" if arch=="arm64" else "")
+        rows=[(APP+"/"+path.name,path,True)]
+        rows.extend((APP+"/"+entry,p,mode) for entry,p,mode in documents())
+        write_archive(name,rows,tar=target=="linux")
+

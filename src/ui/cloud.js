@@ -1,0 +1,1 @@
+export const cloud="<svg class=\"store-cloud\" width=\"26\" height=\"26\" viewBox=\"0 0 28 26\" aria-hidden=\"true\">\n  <path d=\"M15.55 20H8a5.65 5.65 0 0 1-1.24-11.16A7.55 7.55 0 0 1 21.5 10a5.15 5.15 0 0 1 3.38 3.04\"/>\n  <circle cx=\"21\" cy=\"18.5\" r=\"3.75\"/></svg>";

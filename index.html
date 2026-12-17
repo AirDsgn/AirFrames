@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#151515">
+  <title>AirFrames — Мои проекты</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="./assets/fonts/cyrillic.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="./assets/fonts/latin.woff2">
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/home.css">
+  <link rel="stylesheet" href="styles/workspace.css">
+  <link rel="stylesheet" href="styles/catalog.css">
+  <link rel="stylesheet" href="styles/inspector.css">
+  <link rel="stylesheet" href="styles/dialogs.css">
+  <link rel="stylesheet" href="styles/responsive.css">
+  <link rel="stylesheet" href="styles/about.css">
+</head>
+<body>
+<div id="app" data-page="home">
+  <header id="top"></header>
+  <main id="home" hidden></main>
+  <main id="desk" hidden>
+    <aside id="catalog" aria-label="Коллекции и кадры" hidden></aside>
+    <div id="stage">
+      <section id="board" aria-label="Полотно">
+        <div id="world"><div id="paper"></div></div>
+        <div id="marquee" hidden></div>
+        <div id="boardEmpty" hidden></div>
+        <div id="boardFiltered" hidden><div class="empty"><h2>Нет подходящих кадров</h2>
+          <p>Проверьте рейтинг, флаги и выбранную коллекцию.</p>
+          <div class="row"><button class="secondary" data-action="clear-filter">Показать все кадры</button></div>
+        </div></div>
+        <div id="boardTools" class="stageTools"></div>
+        <div id="dock" class="floatbar"></div>
+        <div id="boardZoom" class="floatbar"></div>
+      </section>
+      <section id="detail" hidden aria-label="Детальная проявка">
+        <div id="viewport">
+          <div id="photoView">
+            <div id="imagePlane"></div>
+            <div id="cropLayer" hidden></div>
+            <div id="compareHandle" hidden></div>
+          </div>
+          <div id="detailHUD" class="stageTools"></div>
+        </div>
+        <div id="detailTools"></div>
+        <div id="filmstrip" hidden></div>
+      </section>
+      <div id="busyView" hidden role="status"></div>
+      <div id="jobs" hidden></div>
+    </div>
+    <aside id="inspector" hidden aria-label="Инспектор"></aside>
+  </main>
+</div>
+<div id="drop" hidden></div>
+<div id="popover" popover="manual"></div>
+<dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="tip" role="tooltip" hidden></div>
+<input type="file" id="files" hidden multiple>
+<input type="file" id="directory" hidden webkitdirectory multiple>
+<input type="file" id="presetsInput" hidden multiple accept=".xmp">
+<input type="file" id="weightsInput" hidden accept=".onnx">
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

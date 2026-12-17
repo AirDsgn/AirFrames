@@ -1,0 +1,54 @@
+#app[data-page=home] {
+  --bar:#11181f;--panel:#19222b;--rim:#bbdfff28;--field:#10171f;--edge:#2c3947;--ghost:#23303e;
+  --muted:#a9b8c7;--bright:#f1f6fc;--ink:#e3edf6;--gleam:#d9eeff0c;--hover:#aaccff10
+}
+.home-nav {display:flex;align-items:center;gap:4px}
+.home-nav button {padding:8px 12px;min-height:36px;line-height:1.2;gap:8px;font-weight:560;border-radius:10px;border:1px solid transparent;color:var(--muted)}
+.home-nav button:hover {background:var(--hover);color:var(--bright)}
+.home-nav [aria-current=page] {border-color:#b3dcff26;background:var(--picked);color:#e8f3ff;box-shadow:inset 0 1px #ffffff12,0 2px 5px #080d1f0d}
+.home-nav [aria-current=page] svg {color:var(--sky)}
+.home-tools {gap:3px}
+.home-tools .iconbtn {width:35px;height:35px}
+.home-tools svg {width:19px;height:19px}
+#home {display:flex;overflow:auto;flex:1;padding:clamp(20px,4.4vh,52px) clamp(16px,4vw,64px);background:radial-gradient(ellipse 70% 52% at 40% -21%,#4a789d19,transparent),#0d1217}
+#home:has(.landing) {background:radial-gradient(ellipse 49% 58% at 50% 43%,#4a83b11b,transparent 89%),radial-gradient(ellipse 65% 60% at 55% -14%,#5086a60f,transparent 84%),#0d1217}
+#shelf {width:100%;max-width:1240px;margin-inline:auto;display:flex;flex-direction:column;min-height:min-content}
+.shelf-heading {display:flex;align-items:center;gap:14px;justify-content:space-between;margin-bottom:clamp(16px,3vh,28px)}
+.shelf-heading h1 {font-size:clamp(26px,2.55vw,36px);font-weight:660;letter-spacing:-.043em;line-height:1.17}
+.shelf-heading .row {flex-wrap:wrap}
+.shelf-heading .muted {margin-top:6px;font-size:13px}
+.shelf-heading .row:has(.shelf-search) {width:min(370px,52vw);flex-wrap:nowrap}
+.shelf-search {display:flex;align-items:center;position:relative;flex:1;min-width:0}
+.shelf-search .icon {position:absolute;left:12px;pointer-events:none;color:var(--muted)}
+#shelfSearch {padding-left:37px;height:37px;min-width:0}
+@media(max-width:560px) {
+  .shelf-heading .row:has(.shelf-search) {width:100%}
+}
+.landing,.empty {margin:auto;width:min(100%,620px);padding:0 0 clamp(14px,8vh,96px);display:flex;align-items:center;flex-direction:column;gap:10px;text-align:center}
+.landing .empty-art {width:clamp(268px,49vh,496px);height:auto;max-width:min(100%,80vw);margin:0 0 1px}
+.landing h2,.empty h2 {font-size:clamp(23px,2.13vw,31px);font-weight:640;letter-spacing:-.038em;line-height:1.21}
+.landing p,.empty p {max-width:500px;font-size:15px;font-weight:410;letter-spacing:-.009em;color:var(--muted);line-height:1.56;text-wrap:balance}
+.landing .row,.empty .row {margin-top:14px;gap:12px}
+.landing button,.empty button {min-height:44px;padding:10px 18px;font-size:14px;letter-spacing:-.015em}
+.empty>svg {color:var(--sky);stroke-width:1.25;margin-bottom:14px}
+.card-grid {display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));padding-bottom:32px}
+.project-card,.style-card {isolation:isolate;position:relative;overflow:hidden;border-radius:16px;border:1px solid var(--rim);box-shadow:inset 0 1px var(--gleam),var(--lift);background:var(--panel)}
+.project-card:hover,.project-card:focus-within,.style-card:hover {border-color:var(--lit)}
+.project-card .open {display:block;text-align:left;width:100%}
+.project-card .cover {display:grid;place-items:center;aspect-ratio:1.97;overflow:hidden;background:radial-gradient(ellipse at 44% 26%,#8eb6d457,transparent 64%),linear-gradient(145deg,#1e3449,#121f2b 65%,#214a67)}
+.project-card .cover>svg {color:#d4edff;stroke-width:1.3}
+.project-card .cover>img {width:100%;height:100%;min-height:0;object-fit:cover}
+.project-card .caption,.style-card .caption {display:flex;flex-direction:column;gap:6px;padding:15px 44px 16px 15px}
+.caption strong {font-size:16px;letter-spacing:-.024em;font-weight:620}
+.caption small {color:var(--muted);font-size:12px}
+.project-card .more {position:absolute;right:9px;bottom:18px}
+.project-card .pinned {position:absolute;top:12px;left:12px;pointer-events:none;border-radius:15px;background:#12191ec4;display:grid;place-items:center;width:28px;height:28px}
+.style-card button {width:100%;display:block;text-align:left}
+.style-art {height:118px;padding:12px 14px;display:flex;align-items:end;justify-content:space-between;background:linear-gradient(120deg,#223444,#0d1218)}
+.style-art svg {max-width:52%;height:100%}
+.style-art em {font-size:23px;letter-spacing:-.04em;color:#d0e8fc;font-weight:560;font-style:normal;margin-bottom:4px}
+@media(prefers-reduced-motion:no-preference) {
+  .landing .empty-art {transition:scale .4s cubic-bezier(.2,.68,.16,1)}
+  .landing:has(button:is(:hover,:focus-visible)) .empty-art {scale:1.024}
+}
+

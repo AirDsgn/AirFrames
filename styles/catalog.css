@@ -1,0 +1,81 @@
+/* The project browser follows the 213 px AirNotes sidebar. */
+:root {--catalog:213px}
+#catalog {
+  position:relative;display:flex;flex-direction:column;flex:none;min-height:0;
+  width:var(--catalog);background:#1c1c1c;border-right:1px solid #363636;
+  color:var(--ink);font-size:12px;line-height:1.34;--split:clamp(184px,27vh,345px)
+}
+.board-brand {display:none}
+#catalog section {display:flex;flex-direction:column;min-height:0}
+#catalog .cat-upper {flex:0 1 min(var(--split),max(118px,100% - 174px));min-height:118px}
+#catalog .cat-lower {flex:1;min-height:135px}
+.cat-heading {display:flex;align-items:center;gap:6px;min-height:46px;padding:7px 14px 0 22px}
+.cat-heading h2 {font-weight:595;font-size:13px;letter-spacing:-.018em}
+.cat-heading .iconbtn {width:27px;height:27px;color:#bbb}
+.cat-count {border-radius:4px;background:#303030;color:#c4c4c4;min-width:18px;text-align:center;font:11px/18px "Air Inter",sans-serif;font-variant-numeric:tabular-nums;padding-inline:4px}
+#filters,#catList {padding:2px 12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#444 transparent;flex:1}
+#divider {width:calc(100% - 26px);height:10px;align-self:center;flex:none;display:grid;place-items:center;background:linear-gradient(transparent 4px,#393939 4px 5px,transparent 5px);cursor:row-resize;touch-action:none;border-radius:4px}
+#divider::before {content:'';width:26px;height:3px;border-radius:2px;background:#575757}
+#divider:hover::before {background:var(--sky)}
+.cat-item {display:flex;align-items:center;position:relative;border-radius:8px;overflow:hidden;margin-bottom:2px}
+.cat-item button:first-child {flex:1;height:35px;padding-inline:10px;gap:9px;color:#c9c9c9}
+.cat-item span {flex:1;text-align:left}
+.cat-item small {font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.cat-item:hover,.cat-photo:hover {background:#ffffff09}
+.cat-item .iconbtn {position:absolute;right:4px;visibility:hidden;width:24px;height:25px}
+.cat-item:has(.iconbtn):is(:hover,:focus-within) small {visibility:hidden}
+.cat-item:is(:hover,:focus-within) .iconbtn {visibility:visible}
+.cat-item[aria-current=true],.cat-photo.chosen {background:var(--picked);color:var(--sky)}
+.cat-item[aria-current=true] :is(button,small) {color:#c5def3}
+.cat-search {display:flex;align-items:center;gap:4px;margin:1px 12px 6px}
+.cat-search #findPhoto {padding:5px 8px;min-height:30px}
+.cat-search .iconbtn {width:24px;height:24px}
+#catList {padding-bottom:8px;min-height:0}
+.cat-photo {border:1px solid transparent;width:100%;display:flex;align-items:center;gap:10px;padding:7px;margin-bottom:3px;text-align:left;border-radius:9px}
+.cat-photo.current {border-color:#5b84a66e}
+.cat-label {flex:1;min-width:0}
+.cat-label .cut {display:block;letter-spacing:-.009em;font-size:12px;color:#e3e3e3}
+.cat-label small {display:flex;align-items:center;gap:5px;font:10px/1.3 "Air Inter",sans-serif;color:#adadad;letter-spacing:.02em;margin-top:4px;min-height:13px}
+.current .cat-label small {color:#c0d7eb}
+.cat-img {flex:none;display:grid;width:44px;height:36px;place-items:center;border-radius:4px;overflow:hidden;background:#141414;position:relative}
+.cat-img img {width:100%;height:100%;position:absolute;object-fit:contain}
+.cat-empty {display:flex;align-items:center;flex-direction:column;text-align:center;gap:7px;margin:32px auto 10px}
+.cat-empty>svg {color:var(--sky);stroke-width:1.25;margin-bottom:6px}
+.cat-empty strong {font-size:13px;font-weight:565}
+.cat-empty p {font-size:12px;color:var(--muted);line-height:1.55}
+.cat-empty button.secondary {margin-top:7px;min-height:31px;padding:6px 10px;font-size:12px}
+@media(min-width:1190px) {
+  #app.with-catalog #top {padding-left:0}
+  #app.with-catalog .board-brand {display:flex;flex:none;width:var(--catalog);height:100%;border-right:1px solid #363636;justify-content:flex-start;padding-left:20px;border-radius:0;background:#1c1c1c}
+  .with-catalog .board-brand .brand {margin-right:0}
+  .with-catalog .back-home img {display:none}
+  .with-catalog [data-action=rail-toggle][aria-pressed] {color:#bbb;background:transparent}
+  .with-catalog [data-action=rail-toggle]:hover {background:#ffffff0c}
+  .with-catalog .crumb {max-width:min(17vw,270px)}
+  .with-catalog .breadcrumbs {gap:8px}
+}
+@media(min-width:1190px) and (max-width:1375px) {
+  .with-catalog .transfer {display:none}
+  .with-catalog .crumb {max-width:16vw}
+  .with-catalog .top-actions .import-menu span {display:none}
+}
+@media(max-width:1189px) {
+  #catalog {position:absolute;inset:0 auto 0 0;z-index:20;box-shadow:12px 0 36px #0005}
+  #app[data-page=board] .breadcrumbs {gap:5px}
+}
+@media(max-width:585px) {
+  #app[data-page=board] .back-home img {width:25px;height:25px}
+  #app[data-page=board] .breadcrumbs {gap:3px}
+  #app[data-page=board] .crumb {max-width:18vw}
+  #app[data-page=board] .iconbtn[data-action=rail-toggle] {width:26px}
+}
+@media(max-height:520px){
+  .cat-heading {min-height:35px}
+  #catalog .cat-upper {min-height:80px}
+}
+
+@media (hover:none) {
+  .cat-item:has(.iconbtn) small {visibility:hidden}
+  .cat-item .iconbtn {visibility:visible;min-width:32px}
+}
+

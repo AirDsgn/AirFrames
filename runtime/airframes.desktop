@@ -1,0 +1,21 @@
+[Desktop Entry]
+Version=1.1
+Type=Application
+Name=AirFrames
+GenericName=RAW photo editor
+GenericName[ru]=Фоторедактор RAW
+Comment=Open AirFrames in your default browser
+Comment[ru]=Открыть AirFrames в браузере по умолчанию
+Exec=/usr/bin/airframes
+Icon=airframes
+Terminal=false
+StartupNotify=false
+Categories=Graphics;Photography;RasterGraphics;
+Keywords=RAW;photography;editor;
+Keywords[ru]=фото;обработка;проявка;редактор;
+Actions=Stop;
+
+[Desktop Action Stop]
+Name=Stop AirFrames server
+Name[ru]=Остановить сервер AirFrames
+Exec=/usr/bin/airframes --stop

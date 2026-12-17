@@ -1,0 +1,12 @@
+{
+  "name": "airframes-offline-builder",
+  "private": true,
+  "description": "Build AirFrames 1.1.3 as one offline HTML file",
+  "scripts": {
+    "build": "python3 build.py",
+    "verify": "python3 verify.py build/AirFrames.html"
+  },
+  "dependencies": {
+    "esbuild": "0.25.12"
+  }
+}

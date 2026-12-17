@@ -1,0 +1,145 @@
+"""Real card actions, browser focus, fixed board coordinates and persisted settings."""
+from session import *
+import sys
+
+fixtures=Path(sys.argv[1]).resolve()
+screens=Path('screens/board-controls')
+screens.mkdir(exist_ok=True,parents=True)
+result={'checks':[],'positions':{}}
+
+def check(ok,name,detail=None):
+    assert ok,(name,detail)
+    result['checks'].append(name)
+    print('PASS',name,flush=True)
+
+def settle():
+    p.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))))')
+
+def name_collection(value):
+    p.locator('#nameField').fill(value)
+    p.locator('#nameField').press('Enter')
+    p.wait_for_selector('#dialog',state='hidden')
+
+def shot(name):
+    p.mouse.move(1,1)
+    settle()
+    p.screenshot(path=screens/(name+'.png'),scale='css',animations='disabled')
+
+def pos(key):
+    settle()
+    pts=p.evaluate("""()=>{const b=document.querySelector('#board'),r=b.getBoundingClientRect();
+       return {view:{...af.board.view},scroll:[b.scrollLeft,b.scrollTop],cards:[...b.querySelectorAll('.card-image')].map(el=>{
+         const {x,y,width,height}=el.getBoundingClientRect();return [x-r.left,y-r.top,width,height]})}}""")
+    result['positions'][key]=pts
+    return pts
+
+def counts():
+    return p.evaluate("""()=>af.photos.map(p=>[p.rating,p.flag,p.collections.length])""")
+
+with browser(size=(1660,940),dpr=1.25) as (p,errors):
+    result['env']=ready(p)
+    import_files(p,[fixtures/'gradient.jpg',fixtures/'range.dng',fixtures/'portrait.tif',fixtures/'gradient.webp'])
+    cards=p.locator('.photo-card')
+    def hit(i,key):cards.nth(i).locator('[data-action="frame-'+key+'"]').click(timeout=10000)
+    p.wait_for_function('()=>document.querySelectorAll(".photo-card .frame-actions").length===4')
+    settle()
+    base=pos('initial')
+    shot('initial')
+    check(p.locator('#catFoot').count()==0 and p.locator('.frame-actions .star:visible').count()==20,
+          'Each frame has its own five stars and there is no catalog footer')
+    hit(1,'rate-4')
+    hit(1,'flag')
+    hit(2,'reject')
+    check(counts()==[[0,0,0],[4,1,0],[0,-1,0],[0,0,0]],'Stars and flags only affect their card',counts())
+    check(p.evaluate('!af.active&&af.selection.size===0&&af.inspector.root.hidden'),'No selection or inspector side effect')
+    hit(1,'rate-4')
+    hit(2,'reject')
+    check(counts()[1]==[0,1,0] and counts()[2]==[0,0,0],'Second click clears a mark')
+    hit(2,'collection')
+    name_collection('Первая')
+    check(counts()[2]==[0,0,1] and p.evaluate('!af.active'),'Create a collection from an unselected portrait')
+    hit(0,'collection')
+    p.locator('#dialog [type=checkbox]').check()
+    action(p,'collection-apply')
+    check(counts()==[[0,0,1],[0,1,0],[0,0,1],[0,0,0]],'Assign an existing collection to exactly one photo',counts())
+    check(base==pos('after-collection'),'Changing collections preserves every card position')
+    hit(0,'rate-5')
+    hit(2,'rate-3')
+    shot('marks')
+    action(p,'board-controls')
+    check(p.locator('.frame-actions:visible').count()==0 and p.locator('.card-title:visible').count()==4,'Hide controls independently from filenames')
+    check(base==pos('hidden'),'Hiding controls leaves all image rectangles unchanged')
+    shot('hidden')
+    saved(p)
+    p.reload()
+    ready(p)
+    p.wait_for_function('()=>af.page==="board"&&af.photos.length===4')
+    check(p.locator('[data-action=board-controls]').get_attribute('aria-pressed')=='false' and
+          not p.locator('.frame-actions:visible').count(),'Visibility preference survives a reload')
+    check(counts()==[[5,0,1],[0,1,0],[3,0,1],[0,0,0]],'Marks and collection membership persist')
+    action(p,'board-controls')
+    p.wait_for_function('()=>document.querySelectorAll(".frame-actions").length===4')
+    check(cards.nth(0).locator('.star.lit').count()==5,'Restored controls reflect saved stars')
+    for scenario in ('fit','manual'):
+        action(p,'board-center')
+        if scenario=='manual':
+            p.evaluate("""()=>{const b=af.board;b.zoom(1.16,0,0);Object.assign(b.view,{x:126,y:110});b.draw()}""")
+        before=pos(scenario+'-before')
+        cards.nth(0).locator('.card-image').click()
+        first=pos(scenario+'-inspector')
+        wait_render(p,True)
+        after=pos(scenario+'-after-render')
+        check(before==first==after,scenario+' position during selection and after rendering',[before,after])
+        action(p,'hide-inspector')
+        check(pos(scenario+'-hide')==before,scenario+' position after hiding the inspector')
+        action(p,'toggle-inspector')
+        wait_render(p)
+        check(pos(scenario+'-show')==before,scenario+' position after reopening the inspector')
+        p.evaluate("""()=>document.querySelector('.photo-card:last-child').scrollIntoView({block:'nearest',inline:'nearest'})""")
+        check(pos(scenario+'-focus')==before,scenario+' focus never introduces native scrolling')
+        if scenario=='manual':shot('selected')
+        p.keyboard.press('Escape')
+        check(before==pos(scenario+'-close'),scenario+' position after deselection')
+    action(p,'board-center')
+    settle()
+    cards.nth(0).locator('.card-image').click()
+    cards.nth(1).locator('.card-image').click(modifiers=['Control'])
+    wait_render(p)
+    selection=p.evaluate('[...af.selection]')
+    hit(0,'rate-3')
+    hit(0,'flag')
+    check(counts()[0]==[3,1,1] and counts()[1]==[0,1,0] and selection==p.evaluate('[...af.selection]'),
+          'Local marks do not overwrite a multiselection',counts())
+    hit(2,'collection')
+    action(p,'new-collection')
+    name_collection('Вторая')
+    check(counts()[2]==[3,0,2] and counts()[0]==[3,1,1] and not counts()[1][2],'Create collection with another selection active')
+    p.keyboard.press('Control+z')
+    check(counts()[2][2]==1,'Undo a card action')
+    p.keyboard.press('Control+Shift+z')
+    check(counts()[2][2]==2,'Redo a card action')
+    p.keyboard.press('2')
+    check(counts()[0][0]==counts()[1][0]==2 and counts()[2][0]==3,'Batch rating still follows the selection')
+    cards.nth(0).locator('.card-image').click(button='right')
+    action(p,'rate-4','#popover')
+    check(counts()[0][0]==counts()[1][0]==4 and counts()[2][0]==3,'Context menu rates the selected group')
+    p.keyboard.press('Escape')
+    hit(1,'reject')
+    p.locator('[data-folder=no] button').first.click()
+    check(p.locator('.photo-card:visible').count()==1,'The reject filter follows card marks')
+    hit(1,'reject')
+    check(p.locator('#boardFiltered').is_visible(),'Removing the last flag immediately updates the filter')
+    action(p,'clear-filter','#boardFiltered')
+    saved(p)
+    action(p,'board-center')
+    settle()
+    cards.nth(0).locator('[data-action=frame-rate-5]').focus()
+    p.keyboard.press('Enter')
+    check(counts()[0][0]==5 and p.evaluate('!af.active'),'Keyboard activation of a star')
+    p.keyboard.press('Space')
+    check(counts()[0][0]==0 and p.evaluate('!af.active&&af.page==="board"'),'Space clears a star without opening the editor')
+    saved(p)
+    result['final']=counts()
+    clean(p,errors)
+    write_measurement('board-controls',result)
+    print('PASS',len(result['checks']),'checks',flush=True)

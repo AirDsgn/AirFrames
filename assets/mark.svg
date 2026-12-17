@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="mark-body" x2=".7" y2="1"><stop stop-color="#526d84"/><stop offset=".38" stop-color="#233746"/><stop offset="1" stop-color="#0b1926"/></linearGradient>
+    <linearGradient id="mark-rim" x2=".5" y2="1"><stop stop-color="#b7dfff"/><stop offset=".57" stop-color="#648baa"/><stop offset="1" stop-color="#91bad6"/></linearGradient>
+    <linearGradient id="mark-a" x1=".2" y1=".1" x2=".5" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#c9efff"/><stop offset="1" stop-color="#6c9fc7"/></linearGradient>
+    <linearGradient id="mark-b" x2=".8" y2="1"><stop stop-color="#f8fcff"/><stop offset=".31" stop-color="#c9e6ff"/><stop offset=".74" stop-color="#6493b9"/><stop offset="1" stop-color="#a9cee6"/></linearGradient>
+    <linearGradient id="mark-c" x2="1" y2="0"><stop stop-color="#d0e8fa"/><stop offset=".5" stop-color="#fcffff"/><stop offset="1" stop-color="#a7ddff"/></linearGradient>
+  </defs>
+  <rect x=".8" y=".8" width="46.4" height="46.4" rx="13" fill="url(#mark-body)" stroke="url(#mark-rim)" stroke-width="1.5"/>
+  <path d="M24 7.5Q25 7.5 26.4 10L41 37 30 33 19.6 15.8 22.2 9Z" fill="url(#mark-b)"/>
+  <path d="M24 7.5Q22.5 7.5 21.6 10L7 37 17.6 33.5 26.4 15Q28 12 26.2 9.5Q25 7.5 24 7.5Z" fill="url(#mark-a)"/>
+  <path d="M24 8 9 35.3 18 31.6Z" fill="#efffff" opacity=".7"/>
+  <path d="M7 37 26.5 23.7 32 32.9 24 30.8Z" fill="url(#mark-c)"/>
+  <path d="M16.5 36.2 24 33.4 31.5 36.2 24 39Z" fill="url(#mark-b)"/>
+  <path d="M29 16 40 36M10 35 26.8 24" stroke="white" stroke-opacity=".63" stroke-width=".8"/>
+<g transform="translate(24 29.5)"><circle r="7.8" fill="#162839" stroke="url(#mark-c)" stroke-width="1.5"/><g fill="none" stroke="#c2eaff" stroke-width="1.10" stroke-linecap="round"><path d="M-1.57 -2.72H5.6" transform="rotate(0)"/><path d="M-1.57 -2.72H5.6" transform="rotate(60)"/><path d="M-1.57 -2.72H5.6" transform="rotate(120)"/><path d="M-1.57 -2.72H5.6" transform="rotate(180)"/><path d="M-1.57 -2.72H5.6" transform="rotate(240)"/><path d="M-1.57 -2.72H5.6" transform="rotate(300)"/></g></g></svg>
