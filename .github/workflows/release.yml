@@ -1,0 +1,211 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Новый тег релиза для выбранного коммита main"
+        required: true
+        default: "v1.1.3"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    name: Web / Localhost · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: runtime/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Test host and package native applications
+        run: python tools/build.py --release
+      - name: Verify Go modules
+        working-directory: build/runtime
+        run: go mod verify
+      - name: Verify the two Windows launchers
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --disable-pip-version-check pefile==2024.8.26
+          python tests/verify_pe.py dist
+      - name: Launch the shipped editor in Chromium
+        run: |
+          python -m pip install --disable-pip-version-check "playwright==1.62.0"
+          python -m playwright install chromium --only-shell
+          python tests/smoke.py
+      - name: Rebuild and verify the single-file editor
+        if: runner.os == 'Linux'
+        working-directory: standalone
+        run: |
+          npm ci --no-fund --no-audit
+          python build.py --output ../dist/release/AirFrames.html
+          python verify.py ../dist/release/AirFrames.html
+      - name: Exercise rename, history and downloads on the packaged editors
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --disable-pip-version-check "pillow>=11,<14"
+          python tests/rename.py
+          python tests/about.py
+          python tests/about.py --html dist/release/AirFrames.html
+          python tools/build.py --os linux --desktop --check
+          python tests/rename.py --desktop
+          python tests/about.py --desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: dist/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  build-desktop:
+    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    name: Desktop · Windows x64 + ARM64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: runtime/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Build both architectures and check icons
+        run: |
+          python tools/build.py --desktop --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check pefile==2024.8.26
+          python tests/verify_pe.py dist --desktop
+      - name: Check WebView2 Runtime
+        shell: pwsh
+        run: |
+          $runtime = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
+          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $sig = Get-AuthenticodeSignature $setup
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+              throw "Could not authenticate WebView2 installer"
+            }
+            $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
+            if ($install.ExitCode -ne 0 -and !(Test-Path "$runtime\*\msedgewebview2.exe")) {
+              throw "WebView2 install failed"
+            }
+          }
+      - name: Test a native WebView2 window and the bundled FFmpeg
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess
+          exe = Path("dist/desktop-windows-amd64/AirFrames.exe").resolve()
+          for command in ["--window-check", "--benchmark"]:
+              subprocess.run([exe, command], check=True, timeout=120)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop
+          path: dist/release/*-Windows-Desktop*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build, build-desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release target
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" == v?* ]] || { echo "Expected a v* tag"; exit 1; }
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$(git rev-parse HEAD)" ]] ||
+              { echo "This tag belongs to another commit. Choose a new tag."; exit 1; }
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: packages
+          merge-multiple: true
+      - name: Check the complete release and generate SHA-256
+        working-directory: packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(AirFrames-Windows-Desktop.zip AirFrames-Windows-Desktop-ARM64.zip AirFrames-Windows.zip AirFrames-Windows-ARM64.zip AirFrames-macOS.zip AirFrames-Linux.tar.gz AirFrames-Linux-ARM64.tar.gz AirFrames.html)
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Publish binaries and the portable HTML edition
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: AirFrames ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            **AirFrames 1.1.3** · Выберите архив для своей системы и распакуйте его полностью.
+            **Windows Desktop** откроется в отдельном окне WebView2. Распакуйте приложение вместе с ffmpeg.exe.
+            **Web / Localhost** работает в вашем браузере. Windows и Linux доступны для x64 и ARM64. macOS поставляется одним приложением для Intel и Apple Silicon.
+            Для запуска в браузере без локального сервера скачайте AirFrames.html.
+            Двойной щелчок по подписи или F2 меняет имя кадра для экспорта. Серия фотографий экспортируется в MP4.
+            [Инструкция по запуску](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/QUICKSTART.md)
+          files: |
+            packages/AirFrames-Windows-Desktop.zip
+            packages/AirFrames-Windows-Desktop-ARM64.zip
+            packages/AirFrames-Windows.zip
+            packages/AirFrames-Windows-ARM64.zip
+            packages/AirFrames-macOS.zip
+            packages/AirFrames-Linux.tar.gz
+            packages/AirFrames-Linux-ARM64.tar.gz
+            packages/AirFrames.html
+            packages/SHA256SUMS
