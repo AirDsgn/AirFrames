@@ -36,7 +36,7 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -107,11 +107,12 @@ jobs:
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"
             python tests/import_safety.py "$out/safety" "${args[@]}"
-            python tests/metadata_schema.py "$out"/{exif/{both,private},mono/raw,3d/{series,art,metas,offline}}.zip
+            python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},mono/raw,3d/{series,art,metas,offline}}.zip
           done
           node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"
+          python tests/volumes.py
           python tests/portable_field.py dist/release/AirFrames.html "$RUNNER_TEMP/checks/file"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.os }}
           path: dist/release/*
@@ -131,7 +132,7 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -174,7 +175,7 @@ jobs:
           exe = Path("dist/desktop-windows-amd64/AirFrames.exe").resolve()
           for command in ["--window-check", "--benchmark"]:
               subprocess.run([exe, command], check=True, timeout=120)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-desktop
           path: dist/release/*-Windows-Desktop*.zip
@@ -192,7 +193,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -206,7 +207,7 @@ jobs:
             [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$(git rev-parse HEAD)" ]] ||
               { echo "This tag belongs to another commit. Choose a new tag."; exit 1; }
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: packages

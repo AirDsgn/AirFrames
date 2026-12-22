@@ -5,6 +5,7 @@ import {StoredArchive,crc32} from '../core/archive.js';
 import {titleStem,photoStem,nameKey,uniqueNames} from '../core/names.js';
 
 import {writeNew} from '../core/output.js';
+import {completeExportInput} from '../core/package.js';
 import {snapshot,atExport,manifest,metadataChunks,jsonBlob} from '../metadata/records.js';
 import {policyFor} from '../metadata/exif.js';
 import {bindMetadata,metadataOptions,rememberMetadata} from './metadata-options.js';
@@ -165,6 +166,8 @@ export class Exporter {
     const process=async()=>{
       while(!this.cancelled&&next<items.length) {
         const i=next++,input=items[i];
+        if(!movie&&(policy.exif||policy.json))await completeExportInput(input,this.pool,signal);
+        signal.throwIfAborted();
         const rendering=movie?{mode:'long',format:'jpeg',quality:.98,sharp:false,metadata:{exif:false}}:
           {...settings,metadata:policy,capture:atExport(input,context,policy)};
         const render=sink=>this.pool.run('export',{...input,options:{...rendering,sink,archive:!!archive}},

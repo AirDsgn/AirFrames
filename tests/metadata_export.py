@@ -17,6 +17,37 @@ def download(p,target,expression):
     started.value.save_as(target)
     return target
 
+def unread_legacy(p,out):
+    # Use an actual original already in storage, but give the exporter a
+    # partial 1.1.3 row, as if a background upgrade were still in progress.
+    for package in (False,True):
+        options=dict(format='jpeg',mode='full',quality=.94,metadata=dict(gps=True,json=True,time='corrected'))
+        if package:
+            options.update(reconstruction=True,neutral=True,separate=True,original=True,
+                           title='Legacy',destination='zip')
+        path=download(p,out/('early-3d.zip' if package else 'early.zip'),"""async()=>{
+            const src=shot('A-002');
+            const {width,height,orientation,size,bits,format,kelvin}=src.meta;
+            const meta={width,height,orientation,size,bits,format,kelvin};
+            await af.exporter.start([{...src,meta}],"""+json.dumps(options)+""");
+            if(meta.clock||meta.gps||meta.metadataVersion)throw Error('Modified the input descriptor');
+        }""")
+        with ZipFile(path) as z:
+            base='Legacy/' if package else ''
+            row=json.loads(z.read(base+'metadata.json'))['photos'][0]
+            name=row['relativePath']
+            if package:
+                assert name.startswith('photos/PENTAX K-3 Mark III Monochrome/')
+                assert json.loads(z.read(base+'cameras.json'))['cameras'][0]['id']==row['cameraId']
+            image=path.with_suffix('.jpg')
+            image.write_bytes(z.read(base+name))
+            m=tags(image)
+            assert row['clockOffsetSeconds']==-37 and row['gpsSource']=='gpx-interpolated',row
+            assert m['ExifIFD:DateTimeOriginal']=='2026:12:19 14:55:01'
+            assert m['IFD0:Model']==row['cameraModel'] and 'GPS:GPSLatitude' in m
+            assert m['IFD0:Orientation']==1 and row['exportedWidth']==320
+    print('PASS early export before legacy metadata scan, JPEG, JSON, camera folder, GPX and correction')
+
 def check(p,root,out):
     load(p,root)
     original=hashlib.sha256((root/'W-001.jpg').read_bytes()).hexdigest()
@@ -131,6 +162,7 @@ def check(p,root,out):
     click(p,'full-export')
     assert p.is_checked('#keepGps') and p.is_checked('#withJson') and p.input_value('#keepTime')=='corrected'
     p.keyboard.press('Escape')
+    unread_legacy(p,out)
     # Re-import the derived location, plus a photograph whose method of
     # location acquisition was never stated. Do not invent a measurement.
     p.locator('#files').set_input_files([root/'Unspecified.jpg',out/'A-002.jpg'])

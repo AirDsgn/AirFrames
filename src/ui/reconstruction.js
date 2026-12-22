@@ -2,7 +2,7 @@ import {$,button,closeDialog,disposableURLs,duration,escape,icon,modal,notify,pl
 import {check} from './metadata-options.js';
 import {option} from './shot.js';
 import {snapshot} from '../metadata/records.js';
-import {writePackage} from '../core/package.js';
+import {writePackage,needsExportRead} from '../core/package.js';
 import {titleStem} from '../core/names.js';
 import {hasLocation} from '../metadata/gpx.js';
 
@@ -53,8 +53,9 @@ export function reconstructionDialog(owner){
     const jsonOnly=only.checked,limit=$('#size3D').value==='limit',folder=dest.value==='folder',split=dest.value==='parts';
     if(!stats||e?.target.id==='scope3D'){
       photos=scopePhotos(app,$('#scope3D').value);
-      stats={gps:0,estimated:0};
+      stats={gps:0,estimated:0,unread:0};
       for(const p of photos){
+        if(needsExportRead(p))stats.unread++;
         const {gps}=app.survey.position(p);
         if(hasLocation(gps)){stats.gps++;if(gps.estimated)stats.estimated++;}
       }
@@ -82,6 +83,9 @@ export function reconstructionDialog(owner){
     $('#begin3D').disabled=!photos.length;
     $('#packageHint').innerHTML=photos.length?'<strong>'+plural(photos.length)+'</strong> · '+(jsonOnly?'':'photos/ · ')+
       'metadata.json · cameras.json · groups.json'+(track?.checked?' · track.gpx':'')+
+      (stats.unread?'<small>EXIF ещё не прочитан · '+stats.unread+'. '+(jsonOnly?
+        'JSON использует только данные каталога. Для обновления выберите «Перечитать EXIF» в меню проекта.':
+        'Перед проявкой прочитаем данные из оригиналов.')+'</small>':'')+
       (!write&&photos.length>200?'<small>Для большой серии рекомендуется прямая запись в папку на диске.</small>':''):'В этой коллекции пока нет фотографий.';
   }
   form.onchange=update;

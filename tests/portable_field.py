@@ -9,6 +9,25 @@ from field_workflow import attach, fixtures, ready
 from metadata_export import check
 
 
+def offline_context(browser):
+    # navigator.onLine reports the host network in some file:// renderers.
+    # Deny network access in the context (including workers) and fail if
+    # the editor even attempts to use HTTP(S) or a WebSocket. Only the
+    # higher-priority page route for --document can serve the HTML file.
+    ctx=browser.new_context(offline=True,service_workers='block',locale='ru-RU',
+                            accept_downloads=True,viewport={'width':1366,'height':768})
+    def prevent(route):
+        errors.append(route.request.url[:85])
+        route.abort('internetdisconnected')
+    def prevent_socket(ws):
+        errors.append(ws.url[:85])
+        ws.close()
+    ctx.route('http://**',prevent)
+    ctx.route('https://**',prevent)
+    ctx.route_web_socket('**/*',prevent_socket)
+    return ctx
+
+
 def launch(ctx, html, document=False):
     page=ctx.new_page()
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -18,13 +37,14 @@ def launch(ctx, html, document=False):
     page.on('request',lambda r:errors.append(r.url[:85]) if r.url!=url and r.url.startswith(('http:','https:')) else None)
     page.set_default_timeout(60000)
     page.goto(url,wait_until='domcontentloaded')
-    assert page.evaluate('!navigator.onLine')
+    assert page.url==url and (document or page.evaluate("location.protocol==='file:'"))
+    print('Offline browser context, network routes blocked, navigator.onLine =',page.evaluate('navigator.onLine'))
     attach(page)
     return page
 
 
 def migration(browser, html, previous, root, folder, document):
-    ctx=browser.new_context(offline=True,locale='ru-RU')
+    ctx=offline_context(browser)
     test=folder/'AirFrames.html'
     shutil.copyfile(previous,test)
     page=launch(ctx,test,document)
@@ -69,7 +89,7 @@ if __name__=='__main__':
         try:
             if opts.previous:
                 migration(browser,opts.html,opts.previous,samples,Path(folder),opts.document)
-            ctx=browser.new_context(offline=True,locale='ru-RU',accept_downloads=True,viewport={'width':1366,'height':768})
+            ctx=offline_context(browser)
             page=launch(ctx,opts.html.resolve(),opts.document)
             check(page,samples,opts.out)
             ctx.close()

@@ -3,10 +3,23 @@ import {newFolder,openNew,writeNew} from './output.js';
 import {nameKey,titleStem,uniqueNames} from './names.js';
 import {cameraLabel,cameraId} from '../metadata/time.js';
 import {manifest,metadataChunks,jsonChunks,jsonBlob,atExport} from '../metadata/records.js';
+import {metadataVersion,refreshMetadata} from '../metadata/read.js';
 import {trackBlob} from '../metadata/gpx.js';
 import {defaults,defaultCrop} from './settings.js';
 import {webGeometry} from '../engine/geometry.js';
 import {photoInput,WorkerPool} from './pool.js';
+
+// Old projects are upgraded in the background, which can take minutes
+// or be cancelled. Complete only this export's snapshot of an unread row.
+// Do this before matching GPX or constructing camera directories.
+export const needsExportRead=item=>item.meta?.metadataVersion!==metadataVersion;
+export async function completeExportInput(item,pool,signal){
+  if(!needsExportRead(item))return;
+  signal.throwIfAborted();
+  const {meta}=await pool.run('metadata',item);
+  signal.throwIfAborted();
+  item.meta=refreshMetadata(item.meta,meta);
+}
 
 export function planNames(items,settings){
   const dirs=new Map(),used=new Set(),buckets=new Map(),results=[];
@@ -98,14 +111,21 @@ class Destination {
 export async function writePackage(owner,photos,context,settings,handle,progress){
   const signal=owner.controller.signal;
   const items=photos.map(p=>({...photoInput(p),sessionId:p.sessionId,association:p.association}));
-  const ctx=manifest(items,context,settings);
-  const plan=planNames(items,settings),results=[];
   const destination=new Destination(settings.title,settings,signal,handle);
-  const options={mode:settings.mode,format:'jpeg',quality:settings.quality,longEdge:settings.longEdge,sharp:false,metadata:ctx.policy};
   const weight=settings.jsonOnly ? .16 : .94;
   try{
-    await destination.init();
+    const unread=settings.jsonOnly?[]:items.filter(needsExportRead);
+    const initial=unread.length ? .04 : 0;
     if(!settings.jsonOnly)owner.pool=new WorkerPool(1,'Подготовка для 3D');
+    for(let i=0;i<unread.length;i++){
+      progress(initial*i/unread.length,'Чтение EXIF · '+(i+1)+' / '+unread.length);
+      await completeExportInput(unread[i],owner.pool,signal);
+    }
+    const ctx=manifest(items,context,settings);
+    const plan=planNames(items,settings),results=[];
+    const options={mode:settings.mode,format:'jpeg',quality:settings.quality,longEdge:settings.longEdge,sharp:false,metadata:ctx.policy};
+    const stage=count=>initial+(weight-initial)*count/items.length;
+    await destination.init();
     for(let i=0;i<items.length;i++){
       signal.throwIfAborted();
       const p=items[i],job=plan[i];
@@ -117,7 +137,7 @@ export async function writePackage(owner,photos,context,settings,handle,progress
         const state=settings.neutral?defaults(p.meta):p.state;
         const payload={...p,state,options:{...options,capture:atExport(p,context,ctx.policy),archive:!!destination.zips}};
         out=await owner.pool.run('export',payload,{oninfo:e=>{
-          if(e.phase==='tiles')progress(weight*(i+.95*e.fraction)/items.length,'Проявка · '+job.name);
+          if(e.phase==='tiles')progress(stage(i+.95*e.fraction),'Проявка · '+job.name);
         }});
         if(out.decoded)p.meta=out.decoded;
         signal.throwIfAborted();
@@ -127,7 +147,7 @@ export async function writePackage(owner,photos,context,settings,handle,progress
       results.push({name:job.name,path:job.path,width:out.w,height:out.h,crop:out.crop,size:out.size??null});
       owner.completed++;
       if(!settings.jsonOnly||i%256===0){
-        progress(weight*(i+1)/items.length,settings.jsonOnly?'Расчёт геометрии':job.name);
+        progress(stage(i+1),settings.jsonOnly?'Расчёт геометрии':job.name);
         if(settings.jsonOnly)await new Promise(resolve=>setTimeout(resolve,0));
       }
     }
