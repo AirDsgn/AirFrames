@@ -89,7 +89,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     const pending=defaults();
     added=images.map((file,i)=>({
       id:file.row?.id||crypto.randomUUID(),project:project.id,name:file.name,originalName:file.name,
-      sessionId:file.row?.sessionId||id,sessionLabel:file.row?.sessionLabel||sessionLabel,
+      sessionId:file.row?.sessionId||(folder&&file.sessionId)||id,
+      sessionLabel:file.row?.sessionLabel||(folder&&file.sessionLabel)||sessionLabel,
       order:file.row?.order??(order+i),pending:true,revision:0,x:file.row?.x||0,y:file.row?.y||0,
       thumbRevision:0,rating:0,flag:0,collections:[],meta:null,state:pending,
       ...(folder?{folderId:folder.id,sourceHandle:folder.handle,sourcePath:file.path}:{})
@@ -130,7 +131,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
         if(!draft?.cover||job.cancelled||!p.pending||p.thumb||!app.byId(p.id))continue;
         p.thumb=draft.cover;
         p.draft={w:draft.w||3,h:draft.h||2,embedded:draft.embedded};
-        app.board.update(p);
+        app.board.indexProgress(p);
       }
     }
     pendingCards=previews();
@@ -140,7 +141,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
         const i=queue[cursor++],p=added[i],item=images[i];
         let journal=false,retry=false;
         try{
-          p.processing=true;app.board.update(p);
+          p.processing=true;app.board.indexProgress(p);
           const file=folder?await referencedFile(folder.handle,item.path):resume?item.file:item;
           if(folder)p.sourceModified=file.lastModified;
           if(!folder&&!resume){
@@ -153,7 +154,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,catalogOnly:app.catalogOnly,
             embeddedSize:p.draft?.embedded?p.thumb?.size:0},{key:p.id,priority:5,oninfo:info=>{
             if(job.cancelled||!app.byId(p.id))return;
-            if(info.cover){p.thumb=info.cover;app.board.update(p);}
+            if(info.cover){p.thumb=info.cover;app.board.indexProgress(p);}
             if(info.phase==='rows'&&p.pending)app.board.progress(p.id,info.rows,info.height);
           }});
           const [original,indexed]=await Promise.allSettled([write,task]);
@@ -169,7 +170,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           journal=false;
           Object.assign(p,result,{pending:false});
           accepted++;project.count++;
-          app.board.update(p);
+          app.board.indexProgress(p);
           if(app.pendingFocus?.id===p.id){
             const {detail}=app.pendingFocus;
             app.select([p.id],p.id);
@@ -239,4 +240,5 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       footer:button('close-dialog','','Закрыть','secondary')});
   }else notify((job.cancelled?'Импорт остановлен. Добавлено':resume?'Восстановлено':folder?'Подключено':'Добавлено')+
     ' · '+plural(accepted),'success',resume?5600:2400);
+  return !job.cancelled&&!job.errors.length&&accepted===added.length;
 }

@@ -41,6 +41,11 @@
 .route-list li>div {min-width:0;flex:1}
 .route-list b {display:block;font-weight:520;margin-bottom:3px}
 .route-list small {font-variant-numeric:tabular-nums}
+@media(max-width:480px){
+  .linked-list li {flex-wrap:wrap;gap:8px}
+  .linked-list li>div {flex:1 0 100%}
+  .linked-list li .secondary {flex:1}
+}
 .links-dialog {width:850px}
 #linkRules {align-items:end;grid-template-columns:minmax(150px,1fr) 91px 95px auto}
 #linkRules button {height:38px}

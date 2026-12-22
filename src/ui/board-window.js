@@ -10,11 +10,21 @@ export class BoardWindow {
   reset(){
     this.layer?.remove();this.layer=null;this.cells=null;this.area=null;
     this.cache=null;this.dirty=true;this.large=false;this.painted=0;
+    this.changes=new Set();
   }
   invalidate(layout=false){
-    this.dirty=true;
+    this.dirty=true;this.changes.clear();
     if(layout)this.cells=null;
     if(this.large)this.board.draw();
+  }
+  // Progress does not move a card or change the active filters. Only the
+  // finished thumbnail and its new aspect ratio affect an existing atlas.
+  indexed(photo){
+    if(this.dirty||!this.large||!this.area||!this.layer||this.layer.hidden||
+       !intersects(photo,this.area)||!this.board.matches(photo))return;
+    this.changes.add(photo);
+    if(this.changes.size>64)this.invalidate();
+    else this.board.draw();
   }
   get enabled(){return this.board.app.photos.length>limit;}
   entries(bounds){
@@ -64,7 +74,12 @@ export class BoardWindow {
     if(!w||!h)return;
     const previous=this.area;
     if(!this.dirty&&previous&&-x/z>=previous.x&&-y/z>=previous.y&&
-        (w-x)/z<=previous.r&&(h-y)/z<=previous.b&&z>=previous.z*.8&&z<=previous.z*1.2)return;
+        (w-x)/z<=previous.r&&(h-y)/z<=previous.b&&z>=previous.z*.8&&z<=previous.z*1.2){
+      for(const p of this.changes)this.repaint(p);
+      this.changes.clear();
+      return;
+    }
+    this.changes.clear();
     const extra=124;
     const bounds={x:(-x-extra)/z,y:(-y-extra)/z,r:(w-x+extra)/z,b:(h-y+extra)/z,z};
     const list=[];
@@ -95,11 +110,10 @@ export class BoardWindow {
     this.area=bounds;this.dirty=false;
   }
   paint(list,area,w,h){
-    const b=this.board;
     if(!this.layer){
       this.layer=document.createElement('canvas');
       this.layer.className='board-atlas';this.layer.setAttribute('aria-hidden','true');
-      b.paper.after(this.layer);
+      this.board.paper.after(this.layer);
     }
     const layer=this.layer;
     layer.hidden=false;
@@ -111,14 +125,40 @@ export class BoardWindow {
     layer.style.cssText='left:'+area.x+'px;top:'+area.y+'px;width:'+width/z+'px;height:'+height/z+'px';
     const ctx=layer.getContext('2d');
     this.cache??=ctx.createImageData(width,height);
+    this.scale=z;
+    this.paintRect(list,area,0,0,width,height);
+    this.painted=list.length;
+  }
+  repaint(photo){
+    const {area,scale:z}=this,{width,height}=this.cache;
+    // Clear the maximum possible footprint, including the pending thumbnail
+    // and any frame whose final aspect ratio is narrower. Round outwards.
+    const left=Math.max(0,Math.floor((photo.x-area.x)*z)-1);
+    const top=Math.max(0,Math.floor((photo.y-area.y)*z)-1);
+    const right=Math.min(width,Math.ceil((photo.x+374-area.x)*z)+2);
+    const bottom=Math.min(height,Math.ceil((photo.y+253-area.y)*z)+2);
+    if(right<=left||bottom<=top)return;
+    // Cards may overlap after manual placement or pixel rounding at a
+    // distant zoom. Include adjacent outlines and preserve import order.
+    const bounds={x:area.x+(left-4)/z,y:area.y+(top-4)/z,
+      r:area.x+(right+4)/z,b:area.y+(bottom+4)/z};
+    const list=this.entries(bounds).filter(p=>intersects(p,area)&&intersects(p,bounds)&&this.board.matches(p));
+    this.paintRect(list,area,left,top,right,bottom);
+  }
+  paintRect(list,area,left,top,right,bottom){
+    const b=this.board,ctx=this.layer.getContext('2d'),z=this.scale;
+    const {width,height}=this.cache;
+    const full=left===0&&top===0&&right===width&&bottom===height;
     const pixels=new Uint32Array(this.cache.data.buffer);
-    pixels.fill(0);
+    if(full)pixels.fill(0);
+    else for(let y=top;y<bottom;y++)pixels.fill(0,y*width+left,y*width+right);
     const selected=[];
     for(const p of list){
       const d=b.dimensions(p);
       const x=Math.round((p.x-area.x)*z),y=Math.round((p.y-area.y)*z);
       const tw=Math.max(1,Math.round(d.w*z)),th=Math.max(1,Math.round(d.image*z));
-      const x0=Math.max(0,x),x1=Math.min(width,x+tw),y0=Math.max(0,y),y1=Math.min(height,y+th);
+      const x0=Math.max(left,x),x1=Math.min(right,x+tw),y0=Math.max(top,y),y1=Math.min(bottom,y+th);
+      if(b.app.selection.has(p.id)&&x<width&&y<height&&x+tw>0&&y+th>0)selected.push([x,y,tw,th]);
       if(x0>=x1||y0>=y1)continue;
       const sample=p.tile?.length===tileWidth*tileHeight?p.tile:null;
       for(let v=y0;v<y1;v++){
@@ -127,11 +167,13 @@ export class BoardWindow {
         const ty=Math.floor((v-y)*tileHeight/th)*tileWidth;
         for(let u=x0;u<x1;u++)pixels[line+u]=sample[ty+Math.floor((u-x)*tileWidth/tw)];
       }
-      if(b.app.selection.has(p.id))selected.push([x,y,tw,th]);
     }
-    ctx.putImageData(this.cache,0,0);
+    ctx.putImageData(this.cache,0,0,left,top,right-left,bottom-top);
+    if(!selected.length)return;
+    ctx.save();
+    if(!full){ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();}
     ctx.strokeStyle='#9bccf0';ctx.lineWidth=1.5;
     for(const [x,y,w,h] of selected)ctx.strokeRect(x,y,w,h);
-    this.painted=list.length;
+    ctx.restore();
   }
 }

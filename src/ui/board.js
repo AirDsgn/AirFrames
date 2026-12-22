@@ -190,6 +190,12 @@ export class Board {
     this.update(p,true);
     return node;
   }
+  indexProgress(p){
+    // The visible DOM row, pending state and inspector stay live even if
+    // the world overview has no reason to redraw the rest of the project.
+    this.update(p,true);
+    if(!p.pending||p.draft)this.window.indexed(p);
+  }
   update(p,mount=false) {
     if(!mount&&this.window.enabled)this.window.invalidate(true);
     const node=this.nodes.get(p.id);

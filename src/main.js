@@ -142,6 +142,7 @@ class AirFrames {
     this.runThumbnails();
     window.history.replaceState(null,'','#project/'+project.id);
     if(pending.length)await recoverImports(this,pending);
+    if(folders.some(f=>f.pending?.length))notify('Импорт папки не завершён. Откройте меню проекта → Доступ к оригиналам → Продолжить.','info',8500);
     run(()=>this.survey.refresh(photos,true));
   }
   async goHome(){
@@ -191,7 +192,14 @@ class AirFrames {
   }
   headerState(){
     if(!this.project||!$('#quickExport'))return;
-    const n=this.exportable().length;
+    // The button only needs a count. Do not build and re-sort a whole
+    // sequence of timestamps every time an import reports progress.
+    let n=0;
+    if(this.selection.size){
+      for(const id of this.selection){
+        const p=this.byId(id);if(p&&!p.pending)n++;
+      }
+    }else for(const p of this.photos)if(!p.pending&&this.board.matches(p))n++;
     const setEnabled=(key,value)=>{for(const btn of $$('[data-action="'+key+'"]',$('#app')))btn.disabled=!value;};
     const history=this.inspector.cropDraft||this.history;
     setEnabled('undo',history.past.length);setEnabled('redo',history.future.length);
