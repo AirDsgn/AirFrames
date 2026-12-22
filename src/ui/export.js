@@ -1,43 +1,15 @@
 import {encodeSequence} from '../engine/sequence.js';
 import {$,$$,button,icon,modal,popup,closeDialog,closePopup,notify,plural,duration,run} from './common.js';
 import {WorkerPool,parallelism,photoInput} from '../core/pool.js';
-import {StoredArchive} from '../core/archive.js';
+import {StoredArchive,crc32} from '../core/archive.js';
 import {titleStem,photoStem,nameKey,uniqueNames} from '../core/names.js';
 
-// Recheck at creation time. A second export or another application may
-// have created a file since the directory was enumerated.
-async function writeNew(folder,wanted,reserved,signal,write) {
-  let name=wanted;
-  const end=name.lastIndexOf('.'),stem=name.slice(0,end),ext=name.slice(end);
-  for(let i=2;;){
-    signal.throwIfAborted();
-    try{await folder.getFileHandle(name);}
-    catch(err){
-      if(err.name==='NotFoundError')break;
-      if(err.name!=='TypeMismatchError')throw err;
-    }
-    do{name=stem+' ('+(i++)+')'+ext;}while(reserved.has(nameKey(name)));
-    reserved.add(nameKey(name));
-  }
-  signal.throwIfAborted();
-  const handle=await folder.getFileHandle(name,{create:true});
-  let out;
-  try {
-    if((await handle.getFile()).size)throw new Error('Файл с таким именем уже появился в папке');
-    out=await handle.createWritable({mode:'exclusive'});
-    signal.throwIfAborted();
-    const result=await write(out);
-    return {name,result};
-  } catch(e) {
-    await out?.abort().catch(()=>{});
-    try{
-      const file=await handle.getFile();
-      if(file.size===0&&await (await folder.getFileHandle(name)).isSameEntry(handle))
-        await folder.removeEntry(name);
-    }catch{}
-    throw e;
-  }
-}
+import {writeNew} from '../core/output.js';
+import {snapshot,atExport,manifest,metadataChunks,jsonBlob} from '../metadata/records.js';
+import {policyFor} from '../metadata/exif.js';
+import {bindMetadata,metadataOptions,rememberMetadata} from './metadata-options.js';
+import {reconstructionDialog,exportReconstruction} from './reconstruction.js';
+
 export function download(name,blob) {
   const url=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
@@ -77,9 +49,18 @@ export class Exporter {
     const photos=this.app.exportable();
     if(!photos.length) return notify('Сначала добавьте фотографии');
     const count=plural(photos.length);
-    const body=this.optionsForm(quick);
+    const slot=quick?'web':'full';
+    const body=this.optionsForm(quick)+metadataOptions(this.app,slot);
     const footer=this.footer(photos);
     const setup=host=>{
+      const metadata=bindMetadata(host,p=>{
+        const single=$('[data-action="single"]',host);
+        if(single){
+          const label=p.json?'Фото + JSON в ZIP':'Скачать';
+          $('span',single).textContent=label;single.setAttribute('aria-label',label);
+          $('[data-action="zip"]',host).hidden=p.json;
+        }
+      });
       if(!quick) {
         const format=$('#outFormat',host);
         const speed=$('#outSpeed',host),size=$('.original-size span',host);
@@ -93,12 +74,15 @@ export class Exporter {
           size.innerHTML=movie?'1920 × 1080 · '+(photos.length/Number(speed.value)).toLocaleString('ru-RU',{maximumFractionDigits:2})+
             ' с<small>Один кадр на фото в порядке каталога. Без звука, с полями по краям при необходимости.</small>':source;
           if(single)single.hidden=movie;
+          $('#metaOptions',host).hidden=movie;
+          if(single)zip.hidden=!movie&&metadata().json;
           text.textContent=movie?'Скачать MP4':original;
           zip.setAttribute('aria-label',text.textContent);
         };
         speed.onchange=update;
         format.onchange=update;update();
         $('[data-action="switch-quick"]',host).onclick=()=>{closeDialog();this.show(true,$('#quickExport'));};
+        $('[data-action="reconstruction"]',host).onclick=()=>reconstructionDialog(this);
       }
       for(const btn of $$('[data-action="zip"],[data-action="folder"],[data-action="single"]',host)) btn.onclick=()=>{
         const settings={
@@ -109,6 +93,10 @@ export class Exporter {
         if(settings.format==='mp4')settings.fps=Number($('#outSpeed',host).value);
         else if(quick) this.app.prefs.web={...settings};
         else {this.app.prefs.format=settings.format;this.app.prefs.quality=Math.round(settings.quality*100);}
+        if(settings.format!=='mp4'){
+          settings.metadata=metadata();
+          rememberMetadata(this.app,slot,settings.metadata);
+        }
         this.app.persistPrefs();
         const folder=btn.dataset.action==='folder';
         if(btn.dataset.action==='single')settings.single=true;
@@ -121,7 +109,8 @@ export class Exporter {
         '<div class="export-count">'+count+' · sRGB</div>'+body+'<footer>'+footer+'</footer>','quick-pop',setup);
     } else {
       const host=modal({title:'Экспорт · '+count,glyph:'download',body:
-        button('switch-quick','zap','Быстрый экспорт для веба','primary switch-quick')+
+        '<div class="export-presets">'+button('switch-quick','zap','Быстрый экспорт для веба','primary switch-quick')+
+        button('reconstruction','box','Для 3D-реконструкции','secondary')+'</div>'+
         '<h3 class="small-title">Полный экспорт</h3>'+body,footer,size:'full-export'});
       setup(host);
     }
@@ -129,7 +118,11 @@ export class Exporter {
   cancel(){this.cancelled=true;this.controller?.abort();this.pool?.close();}
   async start(photos,settings,useFolder=false,handle=null) {
     if(this.busy||this.choosing) throw new Error('Экспорт уже выполняется');
-    const items=photos.map(p=>structuredClone(photoInput(p)));
+    if(settings.reconstruction)return exportReconstruction(this,photos,settings,useFolder,handle,download);
+    const context=snapshot(this.app),policy=policyFor(settings.metadata);
+    // An edit replaces state, metadata and associations. Retain these immutable
+    // references, without duplicating every curve or file handle in the catalog.
+    const items=photos.map(p=>({...photoInput(p),sessionId:p.sessionId,association:p.association}));
     if(!items.length)throw new Error('Выберите фотографии для экспорта');
     const title=items.length===1?photoStem(items[0]):this.app.project.name;
     this.choosing=true;
@@ -157,13 +150,13 @@ export class Exporter {
     this.pool=new WorkerPool(Math.min(2,parallelism),'Экспорт');
     this.app.headerState();
     const start=performance.now();
-    const archive=folder||movie||settings.single&&items.length===1?null:new StoredArchive();
+    const archive=folder||movie||settings.single&&items.length===1&&!policy.json?null:new StoredArchive();
     const results=[];
     const update=()=>{
       const elapsed=(performance.now()-start)/1000;
       const count=this.completed+[...parts.values()].reduce((a,b)=>a+b,0);
       const fps=this.completed/Math.max(.001,elapsed);
-      this.job={title:'Экспорт',done:this.completed,total:this.total,progress:(movie ? .85 : 1)*count/this.total,
+      this.job={title:'Экспорт',done:this.completed,total:this.total,progress:(movie ? .85 : policy.json ? .94 : 1)*count/this.total,
         note:fps>0?fps.toFixed(2).replace('.',',')+' фото/с · осталось '+duration((this.total-count)/fps):'Проявка кадров'};
       this.app.showJobs();
     };
@@ -172,7 +165,8 @@ export class Exporter {
     const process=async()=>{
       while(!this.cancelled&&next<items.length) {
         const i=next++,input=items[i];
-        const rendering=movie?{mode:'long',format:'jpeg',quality:.98,sharp:false}:settings;
+        const rendering=movie?{mode:'long',format:'jpeg',quality:.98,sharp:false,metadata:{exif:false}}:
+          {...settings,metadata:policy,capture:atExport(input,context,policy)};
         const render=sink=>this.pool.run('export',{...input,options:{...rendering,sink,archive:!!archive}},
           {transfer:sink?[sink]:[],oninfo:info=>{
             if(info.phase==='tiles') {parts.set(i,.94*info.fraction);update();}
@@ -227,6 +221,16 @@ export class Exporter {
         else download(file,output.blob);
         video={name,encoder:output.encoder,size:output.blob.size,fps:settings.fps};
       }
+      if(policy.json&&!movie){
+        const ctx=manifest(items,context,settings);
+        const data=await jsonBlob(metadataChunks(ctx,items,results,signal,part=>{
+          this.job.note='Запись метаданных';this.job.progress=.94+.06*part;this.app.showJobs();
+        }));
+        signal.throwIfAborted();
+        if(folder)await writeNew(folder,'metadata.json',existing,signal,out=>data.stream().pipeTo(out,{signal}));
+        else archive.add('metadata.json',data,await crc32(data));
+      }
+      signal.throwIfAborted();
       if(archive) download(titleStem(title)+(items.length===1||settings.mode==='full'?'':' — Web')+'.zip',await archive.finalize());
       const time=(performance.now()-start)/1000;
       this.last={time,fps:this.total/time,results,settings,video};

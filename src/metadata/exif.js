@@ -105,7 +105,7 @@ function photographicIFDs(meta,w,h,options){
     exif.push(ascii(36867,tag),ascii(36881,zoneString(time.offset)),ascii(37521,time.fraction));
   }
   const position=options.capture?.gps??meta.gps;
-  const gps=policy.gps?gpsTags(meta,position,options.format):[];
+  const gps=policy.gps?gpsTags(meta,policy.time==='none'?{...position,gpsTime:null}:position,options.format):[];
   if(gps.length&&position?.source?.startsWith('gpx')){
     const interpolation=position.source==='gpx-interpolated';
     exif.push(undef(37510,'ASCII\0\0\0AirFrames: estimated location from GPX '+(interpolation?'interpolation':'sample')));

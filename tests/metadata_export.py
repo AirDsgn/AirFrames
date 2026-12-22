@@ -1,0 +1,146 @@
+"""Independent verification of written image tags, scan payloads, 16-bit samples and privacy."""
+from pathlib import Path
+from zipfile import ZipFile
+import json, argparse, subprocess, hashlib
+from PIL import Image
+from bridgeqa import editor,portable
+from field_workflow import load,fixtures,click,ready
+
+def tags(path,validate=True):
+    command=['exiftool','-j','-n','-a','-G1']
+    if validate:command+=['-validate','-warning','-all']
+    return json.loads(subprocess.check_output(command+[str(path)]))[0]
+
+def download(p,target,expression):
+    with p.expect_download(timeout=20000) as started:
+        p.evaluate(expression)
+    started.value.save_as(target)
+    return target
+
+def check(p,root,out):
+    load(p,root)
+    original=hashlib.sha256((root/'W-001.jpg').read_bytes()).hexdigest()
+    p.evaluate("""()=>{
+        const a=shot('A-002');
+        af.survey.change({clocks:{'pentax-k-3-mark-iii-monochrome':{seconds:-37}}},'Часы');
+        af.select([shot('W-001').id],shot('W-001').id);
+    }""")
+    p.locator('#tracksInput').set_input_files([root/'walk-1.1.gpx'])
+    ready(p,"af.survey.tracks.length===1&&!af.imports.size")
+    p.keyboard.press('Escape')
+    for fmt,ext in [('jpeg','jpg'),('png','png'),('webp','webp'),('tiff','tif')]:
+        target=out/('tagged.'+ext)
+        bare=out/('untagged.'+ext)
+        for enabled,path in [(True,target),(False,bare)]:
+            options=dict(format=fmt,mode='full',quality=.95,single=True,metadata=dict(gps=True,exif=enabled))
+            download(p,path,"()=>af.exporter.start([shot('W-001')],"+json.dumps(options)+")")
+        m=tags(target)
+        (out/(ext+'.json')).write_text(json.dumps(m,indent=2),encoding='utf-8')
+        print(fmt,[(k,v) for k,v in m.items() if 'Validate' in k or 'Warning' in k],flush=True)
+        assert m['ExifTool:Validate']=='0 0 0'
+        assert m['IFD0:Orientation']==1 and m['IFD0:Model']=='RICOH GR IV Monochrome',m
+        assert m['ExifIFD:LensModel'].startswith('GR IV') and m['ExifIFD:FocalLength']==18.3
+        assert m['ExifIFD:SubSecTimeOriginal']=='008' and m['ExifIFD:OffsetTimeOriginal']=='+03:00'
+        assert m['ExifIFD:DateTimeOriginal']=='2026:12:19 14:55:01'
+        assert abs(m['ExifIFD:ExposureCompensation']+1/3)<1e-6
+        assert m['GPS:GPSTrack']==72 and m['GPS:GPSImgDirection']==190
+        assert m['Composite:GPSLatitude']==50.25 and m['Composite:GPSLongitude']==-7.5
+        assert m['Composite:GPSAltitude']==-4.5
+        assert m['GPS:GPSHPositioningError']==2.3
+        assert b'DO-NOT-COPY' not in target.read_bytes()
+        assert all(not any(word in key for word in ['SerialNumber','ThumbnailImage','MakerNote']) for key in m)
+        b=tags(bare,False)
+        assert not any(k.startswith(('GPS:','ExifIFD:')) or k in ['IFD0:Make','IFD0:Model'] for k in b)
+        if fmt=='jpeg':
+            def scan(f):return f.read_bytes().split(b'\xff\xda',1)[1]
+            assert scan(bare)==scan(target)
+        with Image.open(target) as a,Image.open(bare) as b:
+            assert a.size==b.size==(480,320) and a.tobytes()==b.tobytes()
+            if fmt=='tiff':
+                assert a.tag_v2[258]==(16,16,16) and a.info['icc_profile']==b.info['icc_profile']
+                import tifffile
+                import numpy as np
+                values=tifffile.imread(target)
+                assert np.array_equal(values,tifffile.imread(bare)) and values.dtype==np.uint16
+    # A neutral export of the 8-bit JPEG should only use 8-bit input codes.
+    # Feed a full 16-bit ramp before testing low bits of the TIFF samples.
+    ramp=np.arange(65536,dtype=np.uint16).reshape(256,256)
+    rgb=np.stack([ramp,65535-ramp,np.flip(ramp,axis=1)],-1)
+    tifffile.imwrite(root/'Ramp.tif',rgb,photometric='rgb',metadata=None,
+        extratags=[(272,'s',0,'Depth chart',False)])
+    p.locator('#files').set_input_files(root/'Ramp.tif')
+    ready(p,"!!shot('Ramp')&&!af.imports.size")
+    download(p,out/'ramp.tif',"()=>af.exporter.start([shot('Ramp')],{format:'tiff',mode:'full',single:true})")
+    depth=tifffile.imread(out/'ramp.tif')
+    assert tags(out/'ramp.tif')['IFD0:Model']=='Depth chart'
+    assert np.unique(depth[:,:,0]).size>65000 and np.any(depth%257)
+    # Actual export dialog and public override.
+    p.evaluate("af.select([shot('A-002').id,shot('W-001').id])")
+    click(p,'full-export')
+    p.click('#metaOptions summary')
+    p.check('#keepGps')
+    p.check('#withJson')
+    p.select_option('#keepTime','corrected')
+    p.screenshot(path=out/'full.png')
+    with p.expect_download() as started:
+        click(p,'zip','#dialog')
+    started.value.save_as(out/'both.zip')
+    with ZipFile(out/'both.zip') as z:
+        assert z.testzip() is None
+        assert sorted(z.namelist())==['A-002.jpg','W-001.jpg','metadata.json']
+        rows=json.loads(z.read('metadata.json'))['photos']
+        for row in rows:
+            path=out/row['relativePath']
+            path.write_bytes(z.read(row['relativePath']))
+            m=tags(path)
+            with Image.open(path) as image:
+                assert image.size==(row['exportedWidth'],row['exportedHeight'])
+            assert m['ExifIFD:ExifImageWidth']==row['exportedWidth'] and m['ExifIFD:ExifImageHeight']==row['exportedHeight']
+            if row['originalFileName'].startswith('A'):
+                assert m['ExifIFD:DateTimeOriginal']=='2026:12:19 14:55:01' and m['IFD0:Orientation']==1
+                assert row['gpsSource']=='gpx-interpolated' and row['gpsEstimated'] and row['azimuthDeg'] is None
+                assert row['courseDeg']==270 and 'GPS:GPSImgDirection' not in m
+                assert 'GPX' in m['ExifIFD:UserComment']
+                assert abs(row['horizontalFovDeg']-11.495)<.05 and row['exportedWidth']==320
+                assert row['clockOffsetSeconds']==-37 and row['captureTimeOriginal'].startswith('2026-12-19T14:55:38')
+    click(p,'web-export')
+    p.click('#metaOptions summary')
+    p.check('#keepGps')
+    p.check('#forPublic')
+    assert not p.is_checked('#keepGps')
+    p.check('#withJson')
+    p.select_option('#outFormat','webp')
+    p.select_option('#keepTime','none')
+    p.uncheck('#keepCamera')
+    p.screenshot(path=out/'quick.png')
+    with p.expect_download() as started:click(p,'zip','#popover')
+    started.value.save_as(out/'private.zip')
+    with ZipFile(out/'private.zip') as z:
+        rows=json.loads(z.read('metadata.json'))['photos']
+        for row in rows:
+            path=out/row['relativePath']
+            path.write_bytes(z.read(row['relativePath']))
+            m=tags(path)
+            assert all(not k.startswith('GPS:') for k in m) and 'IFD0:Model' not in m and 'ExifIFD:DateTimeOriginal' not in m
+            assert all(row[k] is None for k in ('cameraModel','focalLengthMm','latitude','longitude','gpsTime','azimuthDeg','captureTimeOriginal','track','courseDeg'))
+            assert 'gps' not in row['sources']
+    assert original==hashlib.sha256((root/'W-001.jpg').read_bytes()).hexdigest()
+    p.evaluate("af.select([shot('W-001').id])")
+    click(p,'full-export')
+    assert p.is_checked('#keepGps') and p.is_checked('#withJson') and p.input_value('#keepTime')=='corrected'
+    p.keyboard.press('Escape')
+    print('OK · JPEG entropy stream unchanged, WebP/PNG pixels unchanged, TIFF 16-bit ICC, orientation, clock correction, GPX and removal of GPS')
+
+if __name__=='__main__':
+    arg=argparse.ArgumentParser()
+    arg.add_argument('out',type=Path)
+    arg.add_argument('--native',action='store_true')
+    arg.add_argument('--html',type=Path)
+    a=arg.parse_args()
+    a.out.mkdir(exist_ok=True,parents=True)
+    with portable(a.html) if a.html else editor(a.native) as p:
+        p.on('pageerror',lambda e:print(str(e)[:200],flush=True))
+        try:check(p,fixtures(a.out/'fixtures'),a.out)
+        except Exception:
+            p.screenshot(path=a.out/'failure.png')
+            raise

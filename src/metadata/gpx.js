@@ -116,7 +116,7 @@ function interpolate(run,t){
     latitude:mix(a.latitude,b.latitude),longitude:gap?wrap(a.longitude+wrap(b.longitude-a.longitude)*k):a.longitude,
     altitudeM:mix(a.altitudeM,b.altitudeM),gpsTime:new Date(t).toISOString(),speedMps:mix(a.speedMps,b.speedMps),
     courseDeg:course,courseRef:course==null?null:'T',datum:'WGS-84',
-    accuracyM:gap?null:a.accuracyM,hdop:gap?null:a.hdop,
+    accuracyM:gap?null:a.accuracyM,hdop:gap?null:a.hdop,vdop:gap?null:a.vdop,pdop:gap?null:a.pdop,
     endpointAccuracyM:gap?[a.accuracyM,b.accuracyM]:null,
     gapSeconds:gap/1000,trackId:run.id,segment:run.segment,runStart:run.start,
     metres:mix(run.metres[i],run.metres[gap?i+1:i]),
