@@ -1,39 +1,16 @@
+import {tiffBytes,tagOutput} from '../metadata/exif.js';
 import {filterRadius} from './viewport.js';
 import {sizeOf,webGeometry} from './geometry.js';
 
 let icc;
-async function tiffHeader(width,height,stripHeight) {
+async function tiffHeader(width,height,stripHeight,meta,options) {
   icc??=await fetch(new URL('../../assets/sRGB.icc',import.meta.url)).then(r=>{
     if(!r.ok)throw new Error('Не удалось прочитать профиль sRGB');
     return r.arrayBuffer();
   });
-  // Classic TIFF, little-endian, unsigned chunky RGB. Strip tables precede
-  // the ICC profile so the complete file can be written sequentially.
-  const strips=Math.ceil(height/stripHeight);
-  const entries=15,extras=8+2+entries*12+4;
-  const bits=extras,res=bits+6,starts=res+8,sizes=starts+strips*4;
-  const iccAt=strips===1?starts:sizes+strips*4,offset=iccAt+icc.byteLength;
-  if(width*height*6+offset>=2**32)throw new Error('Кадр превышает максимальный размер TIFF 4 ГиБ');
-  const header=new ArrayBuffer(offset),d=new DataView(header);
-  const u16=(i,n)=>d.setUint16(i,n,true),u32=(i,n)=>d.setUint32(i,n,true);
-  u16(0,0x4949);u16(2,42);u32(4,8);u16(8,entries);
-  let index=10;
-  function tag(id,type,count,value) {
-    u16(index,id);u16(index+2,type);u32(index+4,count);u32(index+8,value);index+=12;
-  }
-  tag(256,4,1,width);tag(257,4,1,height);tag(258,3,3,bits);
-  tag(259,3,1,1);tag(262,3,1,2);tag(273,4,strips,strips===1?offset:starts);tag(274,3,1,1);
-  tag(277,3,1,3);tag(278,4,1,stripHeight);tag(279,4,strips,strips===1?width*height*6:sizes);
-  tag(282,5,1,res);tag(283,5,1,res);tag(284,3,1,1);tag(296,3,1,2);
-  tag(34675,7,icc.byteLength,iccAt);
-  u32(index,0);
-  u16(bits,16);u16(bits+2,16);u16(bits+4,16);u32(res,300);u32(res+4,1);
-  if(strips>1)for(let i=0;i<strips;i++){
-    u32(starts+i*4,offset+i*width*stripHeight*6);
-    u32(sizes+i*4,width*Math.min(stripHeight,height-i*stripHeight)*6);
-  }
-  new Uint8Array(header,iccAt).set(new Uint8Array(icc));
-  return new Uint8Array(header);
+  // Classic TIFF written directly to the destination, including the ICC
+  // profile, EXIF IFD and correct offsets for every uncompressed strip.
+  return tiffBytes(meta,width,height,options,{stripHeight,icc});
 }
 function writeTile(data,x,y,w,h,width,output,high) {
   if(!high) {
@@ -52,10 +29,17 @@ function writeTile(data,x,y,w,h,width,output,high) {
 }
 
 export async function renderExport(engine,source,s,options,network,progress) {
+  const result=await renderPixels(engine,source,s,options,network,progress);
+  if(options.format==='tiff')return result;
+  const blob=await tagOutput(result.blob,source.meta,result.w,result.h,options);
+  return {...result,blob,size:blob.size};
+}
+
+async function renderPixels(engine,source,s,options,network,progress) {
   const gpu=engine.gpu;
   const {mode,format}=options;
   const focus=mode==='exact'?engine.focus(source,s.crop):[.5,.5];
-  const {crop,w,h}=webGeometry(source.meta,s.crop,mode,focus);
+  const {crop,w,h}=webGeometry(source.meta,s.crop,mode,focus,options.longEdge);
   const size=sizeOf(source.meta,crop);
   const high=format==='tiff';
   const pixels=high?null:new Uint8ClampedArray(w*h*4);
@@ -82,7 +66,7 @@ export async function renderExport(engine,source,s,options,network,progress) {
     else parts.push(new Blob([bytes]));
   }
   try {
-    if(high)await append(await tiffHeader(w,h,th));
+    if(high)await append(await tiffHeader(w,h,th,source.meta,options));
     for(let y=0;y<h;y+=th) {
       const strip=high?new Uint16Array(3*w*Math.min(h-y,th)):null;
       for(let x=0;x<w;x+=tw) {

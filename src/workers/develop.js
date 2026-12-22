@@ -12,6 +12,8 @@ import {crc32} from '../core/archive.js';
 import {writeProxy,readProxy,proxyBound} from '../engine/proxies.js';
 
 let renderer, originalDirectory;
+import {compareDetail} from '../metadata/visual.js';
+
 const network=new NeuralEngine();
 const lru=new Map();
 const budget=192*1024**2;
@@ -114,6 +116,8 @@ async function indexFile(data,signal) {
   } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
 }
 async function work(kind,data,signal,check) {
+  if(kind==='visual')return {match:await compareDetail(data)};
+  if(kind==='metadata')return readMetadata(await original(data));
   if(kind==='contact') return (await contact(data.file))||{};
   if(kind==='model') {
     try {

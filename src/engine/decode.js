@@ -1,7 +1,9 @@
 import {embeddedProfile,readResponse,inspectProfile} from './icc.js';
 import {asShotKelvin} from './math.js';
 import makeDecoder from '../../wasm/libraw.mjs';
-import {parse as readExif, thumbnail} from '../../wasm/exifr.mjs';
+import {thumbnail} from '../../wasm/exifr.mjs';
+import {readMetadata} from '../metadata/read.js';
+export {readMetadata};
 
 export const rawTypes=['cr2','cr3','nef','arw','dng','raf','orf','rw2','pef','srw','nrw','srf','sr2','rwl','3fr','iiq','erf','mos','mrw'];
 export const fileTypes=[...rawTypes,'jpg','jpeg','png','tiff','tif','webp'];
@@ -13,20 +15,6 @@ function getDecoder(){
   return instance;
 }
 const text=(d,i)=>d.UTF8ToString(d._description(i)).trim();
-const exifOpts={tiff:true,ifd0:true,exif:true,gps:false,translateValues:false,
-  pick:['Make','Model','LensModel','ISO','ExposureTime','FNumber','FocalLength','DateTimeOriginal','Orientation','ExifImageWidth','ExifImageHeight']};
-
-export async function readMetadata(file){
-  try {
-    const e=await readExif(file,exifOpts);
-    if(!e) return {};
-    const num=v=>Number.isFinite(+v)&&+v>0?+v:undefined;
-    return {make:e.Make,model:e.Model,lens:e.LensModel,iso:num(e.ISO),exposure:num(e.ExposureTime),
-      aperture:num(e.FNumber),focal:num(e.FocalLength),orientation:num(e.Orientation)||1,
-      date:e.DateTimeOriginal instanceof Date&&Number.isFinite(e.DateTimeOriginal.getTime())?e.DateTimeOriginal:undefined,
-      width:num(e.ExifImageWidth),height:num(e.ExifImageHeight)};
-  } catch {return {};}
-}
 
 // This JPEG is shown only while the sensor data is being processed.
 export async function embeddedPreview(file) {
@@ -73,12 +61,21 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
       iccMode:a[23]===3?'chrm':a[23]===2?'matrix':a[23]===1?'clut':a[23]<0?'unreadable':null,
       codec:raw?'LibRaw '+text(d,4):kind===2?'libtiff 4.7.1':'libpng 1.6.55'};
     if (raw) Object.assign(metadata,{
-      make:text(d,1)||inputs.make,model:text(d,2)||inputs.model,lens:text(d,3)||inputs.lens,
-      iso:iso||inputs.iso,exposure:exposure||inputs.exposure,aperture:aperture||inputs.aperture,
-      focal:focal||inputs.focal,white,black,sensorW,sensorH,wb:Array.from(a.slice(24,27)),kelvin:asShotKelvin(Array.from(a.slice(27,36)),Array.from(a.slice(24,27))),
+      white,black,sensorW,sensorH,wb:Array.from(a.slice(24,27)),kelvin:asShotKelvin(Array.from(a.slice(27,36)),Array.from(a.slice(24,27))),
       matrix:Array.from(a.slice(13,22)),scale,linearBits:16,rawLoader:text(d,6),
       activeInset:Array.from(a.slice(36,38)),sensorMargins:Array.from(a.slice(38,40))
     });
+    if(raw){
+      metadata.sources={...inputs.sources};
+      for(const [field,value] of Object.entries({make:text(d,1),model:text(d,2),lens:text(d,3),iso,exposure,aperture,focal})){
+        if(!metadata[field]&&(typeof value==='string'?value.length:Number.isFinite(value)&&value>0)){
+          metadata[field]=value;metadata.sources[field]='libraw';
+        }
+      }
+    }
+    if(!metadata.sourceOrientation&&flip>=1&&flip<=8&&raw){
+      metadata.sourceOrientation=flip;metadata.sources.sourceOrientation='libraw';
+    }
     // The catalog's original white reference and camera profile belong
     // together with its scene-linear proxy and all saved WB adjustments.
     // ILCE-7M5 has a dedicated profile starting with LibRaw 0.23. New
