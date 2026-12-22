@@ -75,6 +75,9 @@ def check(p, files, output, full):
             result=tags(target)
             assert result['ExifTool:Validate']=='0 0 0'
             assert result['IFD0:Orientation']==1
+            assert r['pitchDeg']==original['Pentax:PitchAngle']==result['ExifIFD:CameraElevationAngle']==1.5
+            assert r['rollDeg']==original['Pentax:RollAngle']==(.5 if filename=='7081.DNG' else 1)
+            assert r['sources']['pitch']==r['sources']['roll']=='electronic-level'
             assert not any('SerialNumber' in k or 'MakerNote' in k or k.startswith('GPS:') for k in result)
             for key in ['IFD0:Make','IFD0:Model']+['ExifIFD:'+n for n in
                         ['DateTimeOriginal','SubSecTimeOriginal','FocalLength','FocalLengthIn35mmFormat',
@@ -92,7 +95,7 @@ def check(p, files, output, full):
                 for channel in (red,blue):
                     assert ImageChops.difference(green,channel).getextrema()[1]<=2
             print('PASS',filename,w,h,'16-bit monochrome, JPEG',r['exportedWidth'],r['exportedHeight'],
-                  '10 EXIF fields, no invented timezone or lens and unchanged original')
+                  '10 EXIF fields, real pitch and roll, no invented timezone or lens and unchanged original')
     assert not p.evaluate('af.errorLog')
 
 if __name__=='__main__':

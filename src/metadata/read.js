@@ -2,8 +2,9 @@
 // an embedded thumbnail or an opaque XMP packet into the catalog.
 import {parse} from '../../wasm/exifr.mjs';
 import {readClock,stamp,zoneString} from './time.js';
+import {readCameraNote} from './pentax.js';
 
-export const metadataVersion=1;
+export const metadataVersion=2;
 export function needsMonoPreview(m){
   if(!m?.raw||m.previewOnly||m.rawChannels)return false;
   // The original wrapper copied a single plane into RGB with an identity
@@ -255,6 +256,10 @@ export async function readMetadata(file){
     if(head?.length)try{tags=await parse(head,options)||{};}catch{}
   }
   const meta=photographicTags(tags,pose);
+  if(head){
+    try{await readCameraNote(file,head,meta);}
+    catch{ /* A private extension is optional, standard fields stay usable. */ }
+  }
   if(head&&ascii(head,0,4)==='IIU\0'){
     try{await supplementRW2(file,head,meta);}
     catch{ /* A damaged optional preview must not discard the primary EXIF. */ }

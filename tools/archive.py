@@ -1,4 +1,5 @@
 """Package native artifacts and verify names, archive integrity and execution bits."""
+import gzip
 import hashlib
 import stat
 import tarfile
@@ -38,7 +39,10 @@ def write_archive(name, members, *, tar=False):
     for entry,path,_ in rows:
         verify_name(entry,seen,path)
     if tar:
-        with tarfile.open(file,"w:gz",compresslevel=6) as archive:
+        # TarInfo already defaults to the epoch. Keep the gzip header independent
+        # of the build clock as well so a local build can match the CI checksum.
+        with (gzip.GzipFile(filename=file, mode="wb", compresslevel=6, mtime=0) as stream,
+              tarfile.open(fileobj=stream, mode="w") as archive):
             for entry,path,run in rows:
                 info=tarfile.TarInfo(entry)
                 info.mode=0o755 if run else 0o644

@@ -39,8 +39,9 @@ jobs:
       matrix:
         os:
           - windows-latest
-          # Also exercise macOS 15 in previews. Tagged builds stay on macos-latest.
-          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'macos-15' || 'macos-latest' }}"
+          # Exercise the Intel slice in previews. Releases use the ARM runner.
+          # Both runners build and verify the same universal .app.
+          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'macos-15-intel' || 'macos-latest' }}"
           - ubuntu-latest
     env:
       PYTHONUTF8: "1"
@@ -122,6 +123,7 @@ jobs:
             if [[ $edition == html ]]; then args=(--html dist/release/AirFrames.html); fi
             if [[ $edition != web ]]; then python tests/field_workflow.py "$out/field" "${args[@]}"; fi
             python tests/metadata_export.py "$out/exif" "${args[@]}"
+            python tests/camera_level.py "$out/level" "${args[@]}"
             python tests/metadata_privacy.py "$out/privacy" "${args[@]}"
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"

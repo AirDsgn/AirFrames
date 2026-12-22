@@ -9,7 +9,8 @@ from metadata_schema import validate
 
 def linked(p,files,output):
     expected=p.evaluate("""()=>Object.fromEntries(af.photos.map(({originalName:name,meta:m})=>
-        [name,[m.width,m.height,m.orientation,m.make,m.model,m.focal,m.iso,m.aperture,m.rawChannels]]))""")
+        [name,[m.width,m.height,m.orientation,m.make,m.model,m.focal,m.iso,m.aperture,m.rawChannels,
+          m.roll,m.pitch,m.lens]]))""")
     assert sorted(expected)==sorted(f.name for f in files)
     p.evaluate("async()=>{await af.goHome();await af.createProject('Карты · только индекс')}")
     picker(p,list(files))
@@ -38,7 +39,8 @@ def linked(p,files,output):
         }
         if(!af.db.originals&&(await af.db.get('files','originals/'+x.id)||await af.db.get('files','linear/'+x.id)))
             throw Error('Duplicate IndexedDB blob');
-        return [x.originalName,[m.width,m.height,m.orientation,m.make,m.model,m.focal,m.iso,m.aperture,m.rawChannels],
+        return [x.originalName,[m.width,m.height,m.orientation,m.make,m.model,m.focal,m.iso,m.aperture,m.rawChannels,
+          m.roll,m.pitch,m.lens],
           m.headerBytes,m.size];
     }))""")
     assert len(stats)==len(expected)
@@ -59,6 +61,7 @@ def linked(p,files,output):
                 width,height=height,width
             assert (rec['originalWidth'],rec['originalHeight'])==(width,height)
             assert rec['geometry']['source']=='libraw-header'
+            assert [rec['rollDeg'],rec['pitchDeg'],rec['lensModel']]==expected[rec['originalFileName']][-3:]
             if rec['cameraId']=='pentax-k-3-mark-iii-monochrome':
                 assert rec['monochrome'] and rec['azimuthDeg'] is None
     assert p.evaluate('af.photos.every(x=>x.meta.previewOnly&&!x.meta.linearBits)&&!af.errorLog.length')

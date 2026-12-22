@@ -78,6 +78,16 @@ def check(files,output):
                 assert (r['iso'],r['equivalentMm'])==(100,90)
                 assert r['sources']['iso']=='rw2' and r['sources']['equivalent']=='embedded-exif'
                 assert r['originalWidth']>1920
+            if name in ('1479.DNG','1480.PEF'):
+                raw=tags(src,False)
+                assert r['pitchDeg']==raw['Pentax:PitchAngle']==tags(dst)['ExifIFD:CameraElevationAngle']==-.5
+                assert r['rollDeg']==raw['Pentax:RollAngle']==-.5
+                assert r['sources']['pitch']==r['sources']['roll']=='electronic-level'
+            if name=='3115.DNG':
+                assert r['lensModel']=='18.3mm F2.8' and r['sources']['lens']=='lens-id'
+                assert tags(dst)['ExifIFD:LensModel']==r['lensModel']
+                assert tags(src,False)['Pentax:LevelOrientation']==0
+                assert r['rollDeg'] is None and r['pitchDeg'] is None
             fields=compare(src,dst)
             count+=fields
             print('PASS',name,fields,'fields',flush=True)

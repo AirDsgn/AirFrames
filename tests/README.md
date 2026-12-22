@@ -19,6 +19,7 @@ python3 tests/metadata_inputs.py "$out/headers"
 python3 tests/field_workflow.py "$out/field"
 python3 tests/local_gpx.py "$out/gpx"
 python3 tests/metadata_export.py "$out/exif"
+python3 tests/camera_level.py "$out/level"
 python3 tests/metadata_privacy.py "$out/privacy"
 python3 tests/reconstruction.py "$out/package"
 python3 tests/volumes.py
@@ -37,6 +38,7 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},priv
 | `metadata.mjs` | Углы для 18,3 мм и 77 мм, восемь ориентаций, кроп, часы, UTC, доли секунды, пропуски, скачки GPS, группировка и локальная проверка превью |
 | `field_math.py` | Python datetime и NumPy независимо проверяют 6 000 отметок с десятыми и меньшими долями секунды и 1 280 матриц. С учётом полей JSON восстанавливаются оптическая ось и углы по лучам. Тест проверяет согласованность геометрии, точность физической калибровки измеряется отдельно. |
 | `metadata_inputs.py` | JPEG, PNG, TIFF, WebP, повреждённые и синтетические заголовки PEF, ORF, RW2, RAF и CR3. Это проверка чтения тегов. Полный RAW-кодек проверяется отдельно. |
+| `camera_level.py` | На семи синтетических JPEG проверяются показания уровня, приоритет стандартного EXIF, коды smc/HD FA 77, Ricoh, различный порядок байт, отключённый датчик, повреждённая запись, конфликт фокусного расстояния и выключение данных камеры. Исходные и экспортированные поля сверяются с ExifTool. |
 | `field_workflow.py` и `local_gpx.py` | Две камеры, ручная раскладка, выбор сессии, коррекция по паре, GPX 1.0 и 1.1, защита от внешних ссылок XML, перезапуск, ручное подтверждение и смена плана. В папке результатов остаются снимки диалогов |
 | `metadata_export.py` | ExifTool, совпадение сжатой части JPEG, пикселей PNG и WebP, 16-битного TIFF и профиля ICC, фильтры полей, имена, отсутствие GPS и повторный импорт |
 | `reconstruction.py` и `metadata_schema.py` | Фактические размеры и пути, две одноимённые фотографии, согласованные ID, полный и выборочный экспорт, отключённые оригиналы, фрагментация и обратная сборка |

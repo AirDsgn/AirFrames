@@ -13,6 +13,7 @@ const section=(label,rows)=>'<section><h3>'+label+'</h3><dl class="metadata">'+r
 const cancel=()=>button('close-dialog','','Отмена','secondary');
 const safeValue=(id,values)=>values.includes(id)?id:values[0];
 const sourceNames={exif:'EXIF','embedded-exif':'EXIF превью',rw2:'заголовок RW2',
+  'electronic-level':'уровень камеры','lens-id':'код объектива',
   apex:'расчёт APEX',libraw:'LibRaw',manual:'вручную',profile:'профиль',xmp:'XMP'};
 function cameras(survey){
   const groups=new Map();
