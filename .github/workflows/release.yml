@@ -93,6 +93,9 @@ jobs:
           python tests/metadata_inputs.py build/checks/headers
           python tests/field_workflow.py build/checks/field
           python tests/local_gpx.py build/checks/tracks
+      - name: Verify downloaded JPEGs and native Windows and macOS photo properties
+        if: matrix.os != 'darwin-cross'
+        run: python tests/photo_properties.py build/checks/photographs
       - name: Rebuild and verify the single-file editor
         if: matrix.os == 'ubuntu-latest'
         working-directory: standalone
