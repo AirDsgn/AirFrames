@@ -161,11 +161,14 @@ export class ProjectRail {
     const first=p.pending&&this.app.pendingFocus?.id===p.id;
     row.classList.toggle('priority',!!first);
     row.setAttribute('aria-busy',String(!!p.pending));
-    const score=[p.flag,p.rating,p.meta?.width,p.meta?.height,!!p.pending,!!first].join('/');
+    const time=this.app.survey.subtitle(p);
+    const score=[p.flag,p.rating,p.meta?.width,p.meta?.height,!!p.pending,!!first,time,p.association?.status].join('/');
     if(row.score!==score){
       row.score=score;
       $('small',row).innerHTML=p.pending?(first?'В приоритете…':'Импорт…'):(p.flag?icon(p.flag===1?'flag':'flag-off',11):'')+
-        (p.rating?'★'.repeat(p.rating):p.meta.width+' × '+p.meta.height);
+        (p.association?.referencePhotoId?icon('link',11):'')+
+        (p.rating?'★'.repeat(p.rating)+(time?' · ':''):'')+
+        (time?escape(time):p.rating?'':p.meta.width+' × '+p.meta.height);
     }
     if(this.visible.has(p.id)) this.loadCover(p);
   }

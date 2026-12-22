@@ -1,5 +1,7 @@
 // Lucide 0.577.0 · see licenses/lucide-static.txt
 export const paths={
+ "route":"<circle cx='5' cy='6' r='3'/><circle cx='19' cy='18' r='3'/><path d='M8 6h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9'/>",
+ "link":"<path d='M10 13a5 5 0 0 0 7.5.6l3-3a5 5 0 0 0-7.1-7.1l-1.8 1.8M14 11a5 5 0 0 0-7.5-.6l-3 3a5 5 0 0 0 7.1 7.1l1.8-1.8'/>",
  "panels-top-left": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /><path d=\"M3 9h18\" /><path d=\"M9 21V9\" />",
  "panels-right-bottom": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /><path d=\"M3 15h12\" /><path d=\"M15 3v18\" />",
  "panel-right": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /><path d=\"M15 3v18\" />",

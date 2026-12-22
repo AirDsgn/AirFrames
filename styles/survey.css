@@ -1,0 +1,78 @@
+/* Project tools share the inspector's neutral surfaces and keyboard states. */
+.survey-dialog {width:540px}
+.survey-dialog :is(.muted,small),.survey-note small,.survey-label {color:var(--muted);font-size:12px;line-height:1.5}
+.survey-dialog :is(.muted,.field,select,.survey-note) {overflow-wrap:anywhere}
+.survey-dialog small {display:block}
+.survey-dialog .modal-footer {flex-wrap:wrap;gap:8px}
+.survey-dialog .modal-footer .muted {min-width:12em;flex:1 1 50%}
+.survey-stack {display:flex;flex-direction:column;gap:15px;min-width:0}
+.survey-row {display:flex;align-items:center;gap:11px;min-width:0}
+.survey-row>:is(small,.muted) {min-width:0}
+.survey-grid,.clock-grid,#linkRules,.link-area,.link-pair {display:grid;min-width:0;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.survey-dialog select {min-width:0;max-width:100%}
+.survey-note {background:var(--bar);border:1px solid var(--edge);border-radius:11px;padding:12px 14px;color:var(--ink);line-height:1.65;font-variant-numeric:tabular-nums}
+.survey-note strong {color:var(--sky);font-weight:560;white-space:nowrap}
+.survey-note small {margin-top:6px}
+.survey-label {padding:7px 10px 9px}
+#popover.survey-pop {width:258px}
+.survey-pop [aria-pressed=true],.filterbar [aria-pressed=true] {color:var(--sky)}
+.check-line {display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:480;font-size:13px}
+.clock-grid {grid-template-columns:68px 1fr 1fr 1.13fr}
+.zone-row {align-items:end}
+.zone-row .muted {padding-bottom:2px}
+#clockPreview .metadata {row-gap:2px;margin-top:6px}
+.shot-dialog {width:570px}
+.shot-info section+section {border-top:1px solid var(--edge);margin-top:19px;padding-top:17px}
+.shot-info h3 {font-size:14px;margin-bottom:12px;font-weight:600;color:var(--sky)}
+.shot-info dl {grid-template-columns:minmax(90px,35%) minmax(0,1fr);font-variant-numeric:tabular-nums;row-gap:8px}
+.shot-info dt {overflow-wrap:anywhere}
+.shot-info dd {color:var(--ink)}
+.route-list {padding:0;margin:0;list-style:none;max-height:216px;overflow:auto}
+.route-list li {padding:11px 0;display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge)}
+.route-list li>div {min-width:0;flex:1}
+.route-list b {display:block;font-weight:520;margin-bottom:3px}
+.route-list small {font-variant-numeric:tabular-nums}
+.links-dialog {width:850px}
+#linkRules {align-items:end;grid-template-columns:minmax(150px,1fr) 91px 95px auto}
+#linkRules button {height:38px}
+.link-area {grid-template-columns:178px minmax(0,1fr);gap:18px}
+.link-left {display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}
+#linkList {height:230px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.link-item {display:block;flex:none;text-align:left;padding:8px 9px}
+.link-item span,.link-pair .cut {display:block}
+.link-item[aria-pressed=true] {background:var(--picked);color:var(--sky)}
+.link-item:hover {background:var(--hover)}
+.link-pages {justify-content:space-between;gap:4px}
+.link-pair figure {min-width:0}
+.link-pair figure>div {background:#131313;position:relative;margin:6px 0 8px;border-radius:9px;height:clamp(110px,24vh,218px);display:grid;place-items:center;overflow:hidden}
+.link-pair img {display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.link-pair figcaption {font-weight:550}
+.link-mark {position:absolute;border:2px solid var(--sky);box-shadow:0 0 0 1000px #0006}
+.link-actions {justify-content:flex-end;flex-wrap:wrap;margin-top:auto}
+.link-actions button:first-child {margin-right:auto}
+@media(max-width:720px) {
+  #linkRules {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #linkRules>:is(:first-child,:last-child) {grid-column:1/-1}
+  .link-area {grid-template-columns:minmax(0,1fr)}
+  .link-left {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+  #linkList,.link-pages {grid-column:1/-1}
+  #linkList {height:76px;flex-direction:row}
+  .link-item {max-width:145px}
+  .link-pair figure>div {height:134px}
+}
+@media(max-width:480px) {
+  .survey-dialog .modal-content {padding:15px}
+  .survey-dialog .modal-footer {padding:10px 14px}
+  .survey-dialog .modal-footer .grow {display:none}
+  .survey-dialog .modal-footer button,.link-actions button {font-size:12px;padding-inline:9px}
+  .survey-grid {grid-template-columns:minmax(0,1fr);gap:8px}
+  .clock-grid {grid-template-columns:58px 1fr 1fr 1.2fr;gap:7px}
+  .clock-grid label.field {font-size:12px}
+  .clock-grid input[type=number] {padding-inline:6px}
+  .survey-note {font-size:12px;padding:10px}
+  .survey-row:not(.link-pages) {flex-wrap:wrap}
+  .survey-dialog .zone-row .muted {padding-bottom:0}
+  #clockPreview .metadata {display:block}
+  #clockPreview dd {text-align:left}
+  .shot-dialog .metadata {font-size:12px;column-gap:8px}
+}

@@ -78,9 +78,9 @@ for ui,obj,node in [('detail','ro','viewport'),('denoise','resize','loupe')]:
 
 s=source('core/storage.js')
 s=splice(s,'// Catalog descriptors','const request=',"""// The HTML edition keeps its own local catalog. Binary contents are indexed independently.
-const stores=['projects','photos','history','presets','models','preferences','cleanup','files'];
+const stores=['projects','photos','history','presets','models','preferences','cleanup','routes','ingest','folders','files'];
 """)
-s=change(s,"indexedDB.open('airframes-local',2)","indexedDB.open('airframes-html',1)")
+s=change(s,"indexedDB.open('airframes-local',3)","indexedDB.open('airframes-html',2)")
 s=splice(s,"    this.root=await navigator.storage.getDirectory();","    const queued=","")
 s=splice(s,"  async store(id,blob,dir=this.originals)","  commitCover(",(D/'catalog.methods.js').read_text())
 s=change(s,'await (await this.models.getFileHandle(id)).getFile()', "await this.binary('models',id)")
@@ -277,7 +277,7 @@ for key in ['camera','first-project']:parts.append(binary(key,(A/('assets/'+key+
 parts.append(binary('notices',notices(),False))
 page=(A/'index.html').read_text()
 styles=re.findall(r'<link rel="stylesheet" href="(styles/[^"]+)">',page)
-assert len(styles)==8
+assert len(styles)==9
 css='\n'.join((A/cssfile).read_text() for cssfile in styles)
 for font in ['cyrillic','latin']:
     rel='assets/fonts/'+font+'.woff2'

@@ -1,19 +1,22 @@
 // Catalog descriptors live in IDB. Originals, linear preview caches and model files live in OPFS.
-const stores=['projects','photos','history','presets','models','preferences','cleanup'];
+const stores=['projects','photos','history','presets','models','preferences','cleanup','routes','ingest','folders'];
 const request=req=>new Promise((resolve,reject)=>{
   req.onsuccess=()=>resolve(req.result);
   req.onerror=()=>reject(req.error);
 });
 export class Catalog {
   async open() {
-    const req=indexedDB.open('airframes-local',2);
+    const req=indexedDB.open('airframes-local',3);
     req.onupgradeneeded=()=>{
       for(const name of stores) {
         if(req.result.objectStoreNames.contains(name))continue;
         const store=req.result.createObjectStore(name,{keyPath:'id'});
-        if(name==='photos') store.createIndex('project','project');
+        if(['photos','routes','ingest','folders'].includes(name))store.createIndex('project','project');
       }
+      const photos=req.transaction.objectStore('photos');
+      if(!photos.indexNames.contains('projectPage'))photos.createIndex('projectPage',['project','id']);
     };
+    req.onblocked=()=>this.onblocked?.();
     this.db=await request(req);
     this.db.onversionchange=()=>this.db.close();
     this.root=await navigator.storage.getDirectory();
@@ -26,7 +29,25 @@ export class Catalog {
   }
   get(table,id) {return request(this.db.transaction(table).objectStore(table).get(id));}
   all(table) {return request(this.db.transaction(table).objectStore(table).getAll());}
-  list(id) {return request(this.db.transaction('photos').objectStore('photos').index('project').getAll(id));}
+  related(table,id,keys=false){
+    const index=this.db.transaction(table).objectStore(table).index('project');
+    return request(keys?index.getAllKeys(id):index.getAll(id));
+  }
+  async list(id,progress){
+    // Read descriptors in bounded batches. Decoding a single multi-thousand
+    // row getAll result monopolises the renderer even when thumbnails are Blobs.
+    const rows=[];
+    let from=[id];
+    for(;;){
+      const range=IDBKeyRange.bound(from,[id,[]],from.length>1,true);
+      const index=this.db.transaction('photos').objectStore('photos').index('projectPage');
+      const page=await request(index.getAll(range,384));
+      rows.push(...page);
+      progress?.(rows.length);
+      if(page.length<384)return rows;
+      from=[id,page.at(-1).id];
+    }
+  }
   async write(upserts={},removals={}) {
     const keys=[...new Set([...Object.keys(upserts),...Object.keys(removals)])];
     if(!keys.length) return;
@@ -113,8 +134,9 @@ export class Catalog {
     return ids.length-done.length;
   }
   async deleteProject(id) {
-    const photos=await this.list(id),ids=photos.map(p=>p.id);
-    await this.removeRecords(ids,{},{history:[id],projects:[id]});
+    const [photoIds,routes,ingest,folders]=await Promise.all(['photos','routes','ingest','folders'].map(k=>this.related(k,id,true)));
+    const ids=[...new Set([...photoIds,...ingest])];
+    await this.removeRecords(ids,{},{history:[id],projects:[id],routes,ingest,folders});
     return this.finishRemoval(ids);
   }
   async cacheModel(file,verify) {

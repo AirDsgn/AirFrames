@@ -13,6 +13,7 @@ import {Detail,stars} from './ui/detail.js';
 import {Inspector} from './ui/inspector.js';
 import {Denoise} from './ui/denoise.js';
 import {Exporter} from './ui/export.js';
+import {Survey} from './ui/survey.js';
 import {settingsDialog} from './ui/copy.js';
 import {help,preferences} from './ui/preferences.js';
 import {cloud} from './ui/cloud.js';
@@ -28,6 +29,8 @@ class AirFrames {
     this.imports=new Map();this.dirtyThumbs=new Set();this.pendingThumbs=new Map();this.thumbTimers=new Map();
     this.renderId=0;this.viewEpoch=0;this.errorLog=[];
     this.db=new Catalog();
+    this.db.onblocked=()=>notify('Закройте другие вкладки AirFrames для обновления каталога.','info',14000);
+    this.survey=new Survey(this);
     this.saves=new SaveQueue(this.db,(state,message)=>this.saveState(state,message));
     this.home=new Home(this);this.board=new Board(this);this.detail=new Detail(this);this.rail=new ProjectRail(this);
     this.inspector=new Inspector(this);this.denoise=new Denoise(this);this.exporter=new Exporter(this);
@@ -35,7 +38,7 @@ class AirFrames {
   get page(){return this.app.dataset.page;}
   byId(id){return this.index.get(id);}
   get active(){return this.byId(this.activeId);}
-  get selected(){return this.photos.filter(p=>this.selection.has(p.id)&&!p.pending);}
+  get selected(){return this.survey.ordered().filter(p=>this.selection.has(p.id)&&!p.pending);}
   exportable(){return this.selection.size?this.selected:this.board.list().filter(p=>!p.pending);}
   async start() {
     if(!window.isSecureContext||!navigator.storage?.getDirectory)
@@ -99,8 +102,10 @@ class AirFrames {
     this.home.stopCover(project.id);
     await this.saves.flush();
     this.home.urls.clear();
-    const [photos,history]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id)]);
+    const [photos,history,routes,folders]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
+      this.db.related('routes',project.id),this.db.related('folders',project.id)]);
     this.project=project;
+    this.survey.enter(routes,folders);
     this.photos=photos.sort((a,b)=>a.order-b.order);
     this.index=new Map(this.photos.map(p=>[p.id,p]));
     this.history=history||{id:project.id,past:[],future:[]};
@@ -109,6 +114,7 @@ class AirFrames {
     for(const p of photos)if(p.thumbRevision!==p.revision) this.dirtyThumbs.add(p.id);
     this.runThumbnails();
     window.history.replaceState(null,'','#project/'+project.id);
+    run(()=>this.survey.refresh(photos,true));
   }
   async goHome(){
     if(this.imports.size) return notify('Импорт продолжается. Его можно остановить внизу полотна.');
@@ -124,6 +130,7 @@ class AirFrames {
     this.selection.clear();this.activeId=null;this.project=null;
     this.detail.close();this.board.reset();this.rail.reset();this.inspector.hide();
     this.index.clear();this.photos=[];
+    this.survey.reset();
     this.home.show('projects');this.rail.layout();
     window.history.replaceState(null,'',location.pathname+location.search);
     preview.run('release',{}).catch(report);
@@ -362,6 +369,7 @@ class AirFrames {
     this.syncActive(rows);
   }
   syncActive(rows=null) {
+    if(rows?.some(r=>Object.hasOwn(r.after,'name')))this.survey.invalidate();
     this.board.tools();
     if(rows?.some(r=>Object.hasOwn(r.after,'name'))){
       this.rail.list();
@@ -392,6 +400,11 @@ class AirFrames {
     const cmd=(redo?this.history.future:this.history.past).pop();
     if(!cmd)return;
     (redo?this.history.past:this.history.future).push(cmd);
+    if(cmd.survey){
+      this.saves.put('history',this.history);
+      this.survey.apply(redo?cmd.survey.after:cmd.survey.before);
+      return;
+    }
     for(const r of cmd.rows) {
       const p=this.byId(r.id);if(!p)continue;
       Object.assign(p,structuredClone(redo?r.after:r.before));
@@ -465,9 +478,13 @@ class AirFrames {
         const history={id:this.history.id};
         for(const key of ['past','future']){
           history[key]=this.history[key].map(cmd=>({...cmd,
-            rows:cmd.rows.filter(row=>!ids.has(row.id))})).filter(cmd=>cmd.rows.length);
+            rows:cmd.rows.filter(row=>!ids.has(row.id)&&!ids.has(row.before.association?.referencePhotoId)&&
+              !ids.has(row.after.association?.referencePhotoId))})).filter(cmd=>cmd.rows.length||cmd.survey);
         }
-        await this.db.removeRecords(keys,{projects:[project],history:[history]});
+        const unlinked=ready.filter(p=>ids.has(p.association?.referencePhotoId));
+        await this.db.removeRecords(keys,{projects:[project],history:[history],photos:unlinked.map(p=>({...cleanPhoto(p),association:null}))});
+        for(const p of unlinked)p.association=null;
+        this.survey.invalidate();
         committed=true;
         this.inspector.finishCrop(false);
         if(this.page==='detail')this.exitDetail();
@@ -524,18 +541,24 @@ class AirFrames {
     const xmp=files.filter(file=>/\.xmp$/i.test(file.name));
     if(xmp.length) await this.importXmp(xmp);
     const images=files.filter(isImage);
-    if(!images.length) {if(!xmp.length)notify('В этой папке нет поддерживаемых фотографий');return;}
+    const tracks=files.filter(file=>/\.gpx$/i.test(file.name));
+    if(!images.length&&!tracks.length){if(!xmp.length)notify('В этой папке нет поддерживаемых фотографий');return;}
     if(!this.project) await this.createProject(folderName||'Серия '+(this.projects.length+1));
+    if(tracks.length)await this.survey.importTracks(tracks,!images.length);
+    if(!images.length)return;
     if(this.page==='detail') this.exitDetail();
     this.board.clearFilter();
     this.select([]);
     const project=this.project,id=crypto.randomUUID(),order=this.photos.reduce((n,p)=>Math.max(n,p.order+1),0);
+    const sessionLabel=[folderName,new Date().toLocaleString('ru')].filter(Boolean).join(' · ');
     const added=images.map((file,i)=>({
+      sessionId:id,sessionLabel,originalName:file.name,
       id:crypto.randomUUID(),project:project.id,name:file.name,order:order+i,pending:true,revision:0,
       x:0,y:0,thumbRevision:0,rating:0,flag:0,collections:[],meta:null,state:defaults()
     }));
     const job={id,title:'Импорт',total:added.length,done:0,progress:0,cancelled:false,errors:[]};
     this.imports.set(id,job);
+    this.survey.invalidate();
     const previous=this.photos.length?this.board.importBounds(this.photos):null;
     for(const p of added){
       this.index.set(p.id,p);this.photos.push(p);this.board.add(p);
@@ -603,6 +626,7 @@ class AirFrames {
           if(job.cancelled) throw new DOMException('Остановлено','AbortError');
           delete p.draft;delete p.processing;
           Object.assign(p,result,{pending:false});
+          this.survey.invalidate();
           this.board.update(p);
           this.storePhotos([p]);
           this.projectStats();
@@ -628,6 +652,7 @@ class AirFrames {
     drafts.close();
     await pendingCards;
     this.imports.delete(id);
+    this.survey.invalidate();
     if(this.page==='detail')this.detail.film();
     if(project!==this.project)return;
     // On a visible board the user may already be editing an indexed photo.
@@ -703,10 +728,11 @@ class AirFrames {
       case 'import-xmp':return $('#presetsInput').click();
       case 'settings':return preferences(this);
       case 'help':return help();
-      case 'stop-import':{const job=this.imports.get(target.dataset.import);if(job)job.cancelled=true;return;}
+      case 'stop-import':{const job=this.imports.get(target.dataset.import);if(job){job.cancelled=true;job.cancel?.();}return;}
       case 'stop-export':return this.exporter.cancel();
     }
     if(this.page==='home')return this.home.action(key,target);
+    if(key.startsWith('survey-'))return this.survey.action(key.slice(7),target);
     if(key.startsWith('rail-'))return this.rail.action(key.slice(5),target);
     if(key.startsWith('frame-'))return this.board.cardAction(key.slice(6),target);
     if(key.startsWith('i-')&&this.active)return this.inspector.action(key.slice(2),target);
@@ -723,11 +749,12 @@ class AirFrames {
           button('reject','flag-off','Отклонить','iconbtn','aria-pressed="'+(this.active.flag===-1)+'"',16)+'</div><hr>'+
           item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
           item('reset','rotate-ccw','Сбросить проявку')+'<hr>':'')+
-        item('rename','pencil','Переименовать')+item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
+        item('rename','pencil','Переименовать')+'<hr>'+this.survey.menu()+'<hr>'+
+        item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
         '<hr>'+item('home','layout-dashboard','Мои проекты'));
       case 'rename':return this.home.rename(this.project);
       case 'import-menu':return popup(target,item('add-files','image-plus','Добавить фотографии','Ctrl O')+
-        item('add-folder','folder-plus','Добавить папку')+'<hr>'+item('import-xmp','file-up','Импорт XMP'));
+        item('add-folder','folder-plus','Добавить папку')+'<hr>'+item('survey-import','route','Импорт GPX')+item('import-xmp','file-up','Импорт XMP'));
       case 'copy':this.commit();return settingsDialog(this);
       case 'paste':this.commit();return settingsDialog(this,true);
       case 'web-export':case 'full-export':
@@ -859,11 +886,12 @@ class AirFrames {
   }
   events(){
     const input=$('#files');input.accept=accepts;
-    for(const node of [input,$('#directory'),$('#weightsInput'),$('#presetsInput')]) {
+    for(const node of [input,$('#directory'),$('#weightsInput'),$('#presetsInput'),$('#tracksInput')]) {
       node.onchange=()=>{
         const files=Array.from(node.files);node.value='';
         if(node.id==='weightsInput')return run(()=>this.denoise.importWeights(files[0]));
         if(node.id==='presetsInput')return run(()=>this.importXmp(files));
+        if(node.id==='tracksInput'){closeDialog();return run(()=>this.survey.importTracks(files));}
         const dir=files[0]?.webkitRelativePath?.split('/')[0];
         run(()=>this.addFiles(files,dir));
       };

@@ -315,17 +315,7 @@ export class Inspector {
     $('.develop-scroll',this.root).scrollTop=0;
     if(mode==='noise')return app.denoise.open();
   }
-  metadata() {
-    const p=this.photo,m=p.meta;
-    const fields=[['Имя',p.name],['Размер',m.width+' × '+m.height+' · '+bytes(m.size)],['Камера',[m.make,m.model].filter(Boolean).join(' ')],['Объектив',m.lens],
-      ['Съёмка',cameraData(m).join('   ·   ')],['Дата',m.date?new Date(m.date).toLocaleString('ru'):null],['Ориентация',m.orientation],
-      ['Формат',m.format+' · '+m.bits+' бит'],['Декодер',m.codec],['Сенсор',m.sensorW&&m.sensorW+' × '+m.sensorH],
-      ['Сжатие RAW',m.rawLoader==='sony_arw6_load_raw()'?'Sony ARW 6':m.rawLoader==='sony_ljpeg_load_raw()'?'Sony Lossless JPEG':null],
-      ['Уровни сенсора',m.white?m.black+' – '+m.white:null],['Баланс камеры',m.raw?'≈ '+m.kelvin+' K':null],
-      ['Профиль ICC',m.iccMode==='chrm'?'PNG · первичные цвета cHRM':m.iccMode==='unreadable'?'Профиль не читается · принят sRGB':m.icc?(m.profile||'Встроенный')+
-        (m.iccMode==='matrix'?' · матрица и TRC':m.iccMode==='browser'?' · браузер':' · Little CMS'):null],['Рабочее пространство','Линейное Rec.709 · D65 · RGBA32F']];
-    modal({title:'Сведения о кадре',glyph:'info',body:'<dl class="metadata">'+fields.filter(([,v])=>!!v).map(([k,v])=>'<dt>'+k+'</dt><dd>'+escape(v)+'</dd>').join('')+'</dl>',footer:button('close-dialog','','Закрыть','secondary')});
-  }
+  metadata(){return this.app.survey.info(this.photo);}
   action(key,target) {
     if(['edit','crop','styles','noise','done','cancel'].includes(key)) return this.changeMode(key);
     if(key.startsWith('clip-')) {

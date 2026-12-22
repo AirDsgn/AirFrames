@@ -3,7 +3,7 @@ import {supported,fileTypes} from '../engine/decode.js';
 export const accepts=fileTypes.map(e=>'.'+e).join(',');
 async function scan(handle,list) {
   if(handle.kind==='file'){
-    if(supported(handle)||handle.name.toLowerCase().endsWith('.xmp')) list.push(await handle.getFile());
+    if(supported(handle)||/\.(xmp|gpx)$/i.test(handle.name)) list.push(await handle.getFile());
   } else {
     for await(const entry of handle.values()) await scan(entry,list);
   }
@@ -11,7 +11,7 @@ async function scan(handle,list) {
 async function legacyScan(entry,list) {
   if(!entry)return;
   if(entry.isFile) {
-    if(supported(entry)||entry.name.toLowerCase().endsWith('.xmp')) list.push(await new Promise((resolve,reject)=>{entry.file(resolve,reject);}));
+    if(supported(entry)||/\.(xmp|gpx)$/i.test(entry.name)) list.push(await new Promise((resolve,reject)=>{entry.file(resolve,reject);}));
     return;
   }
   const reader=entry.createReader();

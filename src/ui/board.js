@@ -86,7 +86,7 @@ export class Board {
     return (p.rating||0)>=f.stars && (f.flag==='all'||f.flag===String(p.flag||0)) &&
       (f.collection==='all'||p.collections?.includes(f.collection));
   }
-  list(){return this.app.photos.filter(p=>this.matches(p));}
+  list(){return this.app.survey.ordered().filter(p=>this.matches(p));}
   init() {
     this.reset();
     for(const p of this.app.photos) this.add(p);
@@ -103,6 +103,7 @@ export class Board {
     const collection=this.app.project?.collections?.find(c=>c.id===this.filter.collection);
     $('#boardTools').innerHTML='<div class="filterbar">'+button('filter','list-filter',collection?.name||'Фильтр','quiet','aria-pressed="'+!!filtered+'"')+
       (filtered?button('clear-filter','x','Сбросить фильтр','iconbtn','',15):'')+
+      button('survey-sort','arrow-up-down','Сортировка и группировка','iconbtn','aria-pressed="'+(this.app.survey.sort!=='import')+'"',16)+
       '<span class="count numeric">'+(selected?'Выбрано '+selected+' из '+n:filtered?n+' из '+all:plural(n))+'</span></div>'+
       (selected>1?button('paste','clipboard-paste','Применить ко всем выбранным','quiet batch-apply','data-hint="Применить ко всем выбранным"'+(this.app.prefs.clipboard?'':' disabled'),16):'');
     show($('#boardTools'),!!all);
