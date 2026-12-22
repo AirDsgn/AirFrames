@@ -18,6 +18,7 @@ export class Survey {
   invalidate(rebuild=false){
     this.sorted=null;
     if(rebuild)this.runs=buildTrackIndex(this.tracks,this.app.project?.survey?.track);
+    if(this.app.catalogOnly&&this.app.active&&!this.app.inspector.root.hidden)this.app.inspector.show();
   }
   get config(){return this.app.project?.survey||{};}
   get sort(){return this.config.sort||'import';}

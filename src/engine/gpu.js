@@ -30,7 +30,7 @@ export class GPU {
     const gl=this.gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,
       preserveDrawingBuffer:false,powerPreference:'high-performance'});
     if(!gl || !gl.getExtension('EXT_color_buffer_float'))
-      throw new Error('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение в браузере.');
+      throw new DOMException('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение в браузере.','WebGLUnavailable');
     this.linear=!!gl.getExtension('OES_texture_float_linear');
     const ext=gl.getExtension('WEBGL_debug_renderer_info');
     this.renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);

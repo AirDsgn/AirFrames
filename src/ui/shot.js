@@ -180,7 +180,7 @@ export function sensorDialog(survey,photo){
   load();
 }
 
-export function photoInfo(survey,p){
+export function photoDetails(survey,p){
   const m=p.meta,{original,corrected,seconds,gps,zone}=survey.position(p);
   const size=sizeOf(m,p.state.crop);
   const {sensor,geometry:geo,equivalentMm:equiv,horizontalFovDeg:h,verticalFovDeg:v}=geometryFor(m,p.state.crop,survey.app.project);
@@ -191,7 +191,7 @@ export function photoInfo(survey,p){
   const source=gps?.source==='gpx-interpolated'?'≈ GPX · интерполяция'+(gps.gapSeconds!=null?' за '+fmt(gps.gapSeconds,' с'):' из EXIF'):
     gps?.source==='gpx-sample'?'≈ GPX · точка трека'+(gps.via==='exif'?' из EXIF':''):
     gps?.source==='exif'?(gps.processingMethod==='MANUAL'?'EXIF · ручная метка':origin('gps')||'EXIF'):null;
-  const body='<div class="shot-info">'+section('Файл',[
+  return '<div class="shot-info">'+section('Файл',[
     ['Имя',p.name],['Оригинал',p.originalName||p.name],['ID',p.id],
     ['Сессия',p.sessionLabel||'Предыдущий импорт'],['Хранение',p.sourceHandle?'Связанная папка':'Копия в каталоге'],
     ['Исходный кадр',geo.originalWidth+' × '+geo.originalHeight+' · '+bytes(m.size)],
@@ -223,7 +223,9 @@ export function photoInfo(survey,p){
     ['Профиль ICC',m.iccMode==='chrm'?'PNG · первичные цвета cHRM':m.iccMode==='unreadable'?'Профиль не читается · принят sRGB':m.icc?(m.profile||'Встроенный')+
       (m.iccMode==='matrix'?' · матрица и TRC':m.iccMode==='browser'?' · браузер':' · Little CMS'):null],['Рабочее пространство','Линейное Rec.709 · D65 · RGBA32F']
   ])+'</div>';
-  const dlg=modal({title:'Сведения о кадре',glyph:'info',size:'survey-dialog shot-dialog',body,
+}
+export function photoInfo(survey,p){
+  const dlg=modal({title:'Сведения о кадре',glyph:'info',size:'survey-dialog shot-dialog',body:photoDetails(survey,p),
     footer:button('read','refresh-cw','Перечитать EXIF','quiet','',15)+button('sensors','camera','Матрица','quiet','',15)+
       button('clocks','clock','Часы','quiet','',15)+'<span class="grow"></span>'+button('close-dialog','','Закрыть','secondary')});
   $('[data-action=read]',dlg).onclick=()=>{closeDialog();run(()=>survey.refresh([p]));};

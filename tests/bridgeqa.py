@@ -6,7 +6,7 @@ APP="AirFrames"
 ARCH={'x86_64':'amd64','aarch64':'arm64'}.get(platform.machine().lower(),platform.machine().lower())
 
 @contextlib.contextmanager
-def editor(native=False, *, profile=None):
+def editor(native=False, *, profile=None, webgl=True):
     target=platform.system().lower()
     exe=ROOT/'dist'/(('desktop-' if native else '')+target+'-'+ARCH)/(APP+('.exe' if target=='windows' else ''))
     if target=='darwin' and not native:exe=ROOT/'dist/macos'/(APP+'.app')/'Contents/MacOS'/APP
@@ -19,6 +19,7 @@ def editor(native=False, *, profile=None):
         with sync_playwright() as pw:
             launch=dict(headless=True,executable_path=os.getenv('CHROMIUM'),
                 args=['--enable-unsafe-swiftshader','--disable-background-networking','--disable-dev-shm-usage'])
+            if not webgl:launch['args'].extend(['--disable-gpu','--disable-software-rasterizer'])
             options=dict(viewport={'width':1366,'height':768},accept_downloads=True,locale='ru-RU')
             # Incognito storage is memory-backed in Chromium. A large database
             # plus OPFS writes must be measured against a fresh on-disk profile.
@@ -53,12 +54,13 @@ def editor(native=False, *, profile=None):
         proc.stdout.close()
 
 @contextlib.contextmanager
-def portable(path):
+def portable(path, *, webgl=True):
     """Serve exactly one document from memory. No other HTTP request may succeed."""
     origin='http://127.0.0.1:48237/'
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(headless=True,executable_path=os.getenv('CHROMIUM'),
-            args=['--enable-unsafe-swiftshader','--disable-background-networking','--disable-dev-shm-usage'])
+        args=['--enable-unsafe-swiftshader','--disable-background-networking','--disable-dev-shm-usage']
+        if not webgl:args.extend(['--disable-gpu','--disable-software-rasterizer'])
+        browser=pw.chromium.launch(headless=True,executable_path=os.getenv('CHROMIUM'),args=args)
         try:
             ctx=browser.new_context(viewport={'width':1366,'height':768},accept_downloads=True,locale='ru-RU')
             errors=[]

@@ -150,7 +150,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           }
           if(job.cancelled)throw cancelled();
           const write=folder||resume?Promise.resolve():app.db.store(p.id,file);
-          const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,
+          const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,catalogOnly:app.catalogOnly,
             embeddedSize:p.draft?.embedded?p.thumb?.size:0},{key:p.id,priority:5,oninfo:info=>{
             if(job.cancelled||!app.byId(p.id))return;
             if(info.cover){p.thumb=info.cover;app.board.update(p);}

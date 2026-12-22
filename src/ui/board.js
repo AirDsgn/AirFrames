@@ -68,8 +68,9 @@ export class Board {
       const selected=this.app.selection.size;
       popup({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY},
         (selected?'<div class="row pop-rating">'+ratings(this.app.active)+'</div><hr>'+
-        item('detail','maximize-2','Открыть кадр','Space')+item('fit-selection','scan','К выделению','F')+'<hr>'+
-        item('copy','copy','Копировать настройки','Ctrl C')+item('paste','clipboard-paste','Применить настройки','Ctrl V')+
+        (this.app.catalogOnly?item('detail','info','Сведения о кадре','Space'):item('detail','maximize-2','Открыть кадр','Space'))+
+        item('fit-selection','scan','К выделению','F')+'<hr>'+
+        (this.app.catalogOnly?'':item('copy','copy','Копировать настройки','Ctrl C')+item('paste','clipboard-paste','Применить настройки','Ctrl V'))+
         item('add-collection','folder-plus','В коллекцию')+'<hr>'+item('remove','trash-2','Удалить из проекта','Del','style="color:var(--danger)"'):
         item('add-files','image-plus','Добавить фотографии')+item('add-folder','folder-open','Добавить папку')+
         item('board-align','grid-2x2','Выровнять по сетке')+item('fit-all','scan','Вписать всё')));
@@ -211,11 +212,16 @@ export class Board {
     node.classList.toggle('draft',!!(p.pending&&p.thumb));
     node.setAttribute('aria-busy',String(!!p.pending));
     const indicator=$('.indexing',node);
-    const phase=p.pending?p.processing?indicator.phase==='rows'?'rows':'decoding':'queued':'';
+    const phase=p.pending?p.processing?indicator.phase==='rows'?'rows':'decoding':'queued':!p.thumb&&this.app.catalogOnly?'file':'';
     if(indicator.phase!==phase) {
       indicator.phase=phase;indicator.hidden=!phase;
       indicator.innerHTML=!phase?'':p.processing?icon('scan-line',22):icon('clock-3',21);
       indicator.title=phase==='queued'?'В очереди':phase?'Чтение исходника':'';
+      if(phase==='file'){
+        indicator.innerHTML=icon('image',23)+'<strong></strong><small>Без миниатюры</small>';
+        $('strong',indicator).textContent=p.meta?.model||p.meta?.format||p.name;
+        indicator.title='В файле нет доступной миниатюры. Дважды нажмите для просмотра EXIF.';
+      }
     }
     if(this.visible.has(p.id)) this.cover(p.id);
     this.app.rail.update(p);

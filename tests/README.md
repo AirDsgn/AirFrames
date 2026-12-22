@@ -24,6 +24,7 @@ python3 tests/metadata_privacy.py "$out/privacy"
 python3 tests/reconstruction.py "$out/package"
 python3 tests/volumes.py
 python3 tests/monochrome.py "$out/mono"
+python3 tests/catalog_only.py "$out/catalog-only"
 node tests/mono_plane.mjs "$out/mono"
 python3 tests/import_safety.py "$out/ingest"
 python3 tests/batch_exif.py "$out/linked" --count 64
@@ -53,6 +54,8 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},priv
 В рабочей ветке `feature/photo-metadata-gpx-3d` пометка `[desktop-check]` в коммите запускает только сборку и проверку Desktop. Полный прогон `[build]` тоже включает этот сценарий.
 
 Для дополнительной проверки архивов ARM64 в ветке `feature/photo-metadata-gpx-3d` укажите в сообщении коммита `[build] [arm-check]`. Задания на ARM64 получают ровно те ZIP и TAR, которые подготовлены в заданиях Windows и Linux. Сервер выполняет `--check`. На Windows 11 ARM дополнительно запускаются `--window-check` с проверкой EXIF и GPX внутри WebView2 и `--benchmark` с FFmpeg из архива. Установщик WebView2 при необходимости запускается только на временной машине GitHub после проверки подписи Microsoft.
+
+`catalog_only.py` запускает Chromium с выключенными GPU и программной растеризацией. Сравниваются SHA-256 семи оригиналов, перечитываются EXIF, оценки и маршрут после перезагрузки, проверяются два JSON-пакета с разной политикой GPS. В Web / Localhost тест также проверяет переход на ZIP после запрета выбора папки. Затем он запускает тот же дисковый профиль с WebGL, проверяет восстановление миниатюр и читает итоговый JPEG из DNG с помощью ExifTool. Варианты `--native` и `--html` проверяют режим каталога без смены профиля.
 
 ### Дополнительные проверки с публичными RAW
 

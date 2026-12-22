@@ -10,6 +10,7 @@ function scopePhotos(app,key){
   if(key==='selection')return app.selected;
   return app.survey.ordered().filter(p=>!p.pending&&(key==='all'||p.collections?.includes(key)));
 }
+const chooseFolder=()=>window.showDirectoryPicker({id:'AirFramesReconstruction',mode:'readwrite'});
 export function reconstructionDialog(owner){
   const {app}=owner;
   if(owner.busy||owner.choosing)return notify('Дождитесь завершения текущего экспорта.');
@@ -21,7 +22,7 @@ export function reconstructionDialog(owner){
     destination:'zip',splitMiB:28,time:'corrected',...stored};
   const disk=!!window.showDirectoryPicker,tracks=app.survey.tracks.length;
   const chosen=selected?'selection':'all';
-  const dlg=modal({title:'Для 3D-реконструкции',glyph:'box',size:'survey-dialog reconstruction',
+  const dlg=modal({title:app.catalogOnly?'Экспорт метаданных':'Для 3D-реконструкции',glyph:'box',size:'survey-dialog reconstruction',
     body:'<form id="packageForm" class="survey-stack">'+
       '<div class="survey-grid"><label class="field">Фотографии<select id="scope3D">'+
       option('all','Весь проект · '+all.length,chosen)+(selected?option('selection','Выделенные · '+selected,chosen):'')+
@@ -48,6 +49,7 @@ export function reconstructionDialog(owner){
       '<div class="survey-note" id="packageHint" aria-live="polite"></div></form>',
     footer:button('close-dialog','','Отмена','secondary')+'<button type="submit" form="packageForm" id="begin3D" class="primary">'+icon('download',16)+'<span></span></button>'});
   const form=$('#packageForm'),dest=$('#destination3D'),only=$('#onlyJson'),gps=$('#gps3D'),track=$('#track3D'),stream=$('#disk3D');
+  if(app.catalogOnly){only.checked=true;only.disabled=true;}
   let photos=[],stats;
   function update(e){
     const jsonOnly=only.checked,limit=$('#size3D').value==='limit',folder=dest.value==='folder',split=dest.value==='parts';
@@ -89,9 +91,30 @@ export function reconstructionDialog(owner){
       (!write&&photos.length>200?'<small>Для большой серии рекомендуется прямая запись в папку на диске.</small>':''):'В этой коллекции пока нет фотографий.';
   }
   form.onchange=update;
-  form.onsubmit=e=>{
+  form.onsubmit=async e=>{
     e.preventDefault();
-    if(!form.reportValidity()||!photos.length)return;
+    if(owner.choosing||owner.busy||!form.reportValidity()||!photos.length)return;
+    let handle=null;
+    if(dest.value==='folder'||stream?.checked){
+      // Keep the current scope, title and privacy choices if the OS picker
+      // is cancelled or blocked. Never download a large ZIP without consent.
+      owner.choosing=true;
+      try{handle=await chooseFolder();}
+      catch(error){
+        if(!form.isConnected||error.name==='AbortError')return;
+        if(dest.value==='folder')dest.value='zip';
+        if(stream)stream.checked=false;
+        update();
+        const note=$('#packageHint');
+        const warning=document.createElement('small');
+        warning.setAttribute('role','alert');
+        warning.textContent='Браузер не разрешил запись в папку. Проверьте параметры и скачайте ZIP или выберите другую папку.';
+        note.prepend(warning);
+        note.scrollIntoView({block:'nearest'});
+        return;
+      }finally{owner.choosing=false;}
+      if(!form.isConnected)return;
+    }
     const values={destination:dest.value,neutral:$('#look3D').value==='neutral',mode:$('#size3D').value,
       original:$('#names3D').checked,separate:$('#folders3D').checked,time:$('#time3D').value,
       quality:$('#quality3D').disabled?prefs.quality:+$('#quality3D').value,
@@ -102,7 +125,7 @@ export function reconstructionDialog(owner){
       splitMiB:dest.value==='parts'?values.splitMiB:0,quality:values.quality/100,format:'jpeg',track:!!track?.checked,
       metadata:{exif:true,camera:true,time:values.time,gps:gps.checked,json:true}};
     closeDialog();
-    run(()=>owner.start(photos,settings,values.destination==='folder'||values.stream));
+    run(()=>owner.start(photos,settings,!!handle,handle));
   };
   update();
 }
@@ -119,7 +142,7 @@ export async function exportReconstruction(owner,photos,settings,useFolder,handl
   if(!photos.length)throw Error('Выберите фотографии для экспорта.');
   owner.choosing=true;
   try{
-    if(useFolder&&!handle)handle=await window.showDirectoryPicker({id:'AirFramesReconstruction',mode:'readwrite'});
+    if(useFolder&&!handle)handle=await chooseFolder();
   }catch(err){
     if(err.name==='AbortError')return;
     if(settings.destination==='folder')throw Error('Разрешите доступ к папке или выберите ZIP без прямой записи.');

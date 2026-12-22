@@ -138,6 +138,7 @@ jobs:
             python tests/metadata_privacy.py "$out/privacy" "${args[@]}"
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"
+            python tests/catalog_only.py "$out/catalog-only" "${args[@]}"
             python tests/import_safety.py "$out/safety" "${args[@]}"
             python tests/batch_exif.py "$out/linked" --count 32 "${args[@]}"
             python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,3d/{series,art,metas,offline}}.zip

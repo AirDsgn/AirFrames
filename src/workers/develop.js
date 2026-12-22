@@ -111,7 +111,7 @@ async function indexFile(data,signal,check) {
   const meta=await readMetadata(file);
   check();
   const format=extension(name);
-  if(data.linked&&rawTypes.includes(format)){
+  if((data.linked||data.catalogOnly)&&rawTypes.includes(format)){
     let card=await rawCard(file,meta);
     check();
     // A standalone browser without a synchronous worker reader can still
@@ -128,9 +128,23 @@ async function indexFile(data,signal,check) {
     if(card){
       const thumb=await orientedPreview(card.preview,card.meta.orientation||card.meta.sourceOrientation).catch(()=>null);
       const tile=await contactTile(thumb);
-      if(tile)return {meta:card.meta,state:defaults(card.meta),thumb,tile};
+      if(tile)return {meta:card.meta,state:defaults(card.meta),thumb,tile,
+        ...(!data.linked?{thumbRevision:-1}:{})};
     }
     // Missing or corrupt preview. Use the regular linear RAW path below.
+  }
+  if(data.catalogOnly){
+    // No float framebuffer. Validate the original with the usual decoder
+    // and keep its real dimensions and camera data. A contact sheet may
+    // display a camera JPEG, but it cannot supply pixels to the renderer.
+    const frame=await decode(file,name,{meta});
+    try{
+      check();
+      const source=frame.bitmap||(format==='png'?file:await embeddedPreview(file));
+      const thumb=source?await orientedPreview(source,frame.bitmap||format==='png'?1:frame.orientation).catch(()=>null):null;
+      const tile=await contactTile(thumb);
+      return {meta:frame.meta,state:defaults(frame.meta),thumb,tile,thumbRevision:-1};
+    }finally{frame.bitmap?.close();}
   }
   if(data.embeddedSize)meta.previewBytes=data.embeddedSize;
   else if(rawTypes.includes(extension(name))||/\.jpe?g$/i.test(name)) {
@@ -180,6 +194,7 @@ async function work(kind,data,signal,check) {
   if(kind==='index')return await indexFile(data,signal,check);
   renderer??=await createRenderer({lazy:true});
   const gpu=renderer.gpu;
+  if(kind==='graphics')return true;
   if(kind==='stats') return {...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison};
   const {id,state:s}=data;
   if(kind==='export'||kind==='thumbnail') {

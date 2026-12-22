@@ -27,6 +27,15 @@
 .shot-info dl {grid-template-columns:minmax(90px,35%) minmax(0,1fr);font-variant-numeric:tabular-nums;row-gap:8px}
 .shot-info dt {overflow-wrap:anywhere}
 .shot-info dd {color:var(--ink)}
+.catalog-only :is(.transfer,#quickExport) {display:none}
+#inspector .catalog-shot {padding:14px 16px 24px}
+.catalog-shot .survey-note {margin-bottom:17px;font-size:13px}
+.catalog-shot small {display:block;margin-top:5px;color:var(--muted);font-size:12px;line-height:1.5}
+.catalog-shot .metadata {font-size:12px;column-gap:9px;grid-template-columns:minmax(104px,40%) minmax(0,1fr)}
+.catalog-only .cat-img {color:var(--muted);font-size:10px;letter-spacing:.03em}
+#packageHint [role=alert] {display:block;color:var(--ink);margin:0 0 6px}
+.catalog-only .photo-card:not(.pending) .indexing {padding:10px;justify-items:center;text-align:center;gap:6px;overflow-wrap:anywhere}
+.catalog-only .indexing strong {font-size:13px;font-weight:550;color:var(--ink)}
 .route-list {padding:0;margin:0;list-style:none;max-height:216px;overflow:auto}
 .route-list li {padding:11px 0;display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge)}
 .route-list li>div {min-width:0;flex:1}

@@ -104,13 +104,25 @@ class AirFrames {
     this.projects.unshift(project);
     await this.openProject(project);
   }
+  canDevelop(){
+    // Standalone may retry the same GPU engine in a document context.
+    // Only a capability failure, after that retry, enables catalog mode.
+    return this.graphics??=preview.run('graphics',{}).catch(error=>{
+      if(error.name==='WebGLUnavailable')return false;
+      this.graphics=null;
+      throw error;
+    });
+  }
   async openProject(project) {
     if(!project)return;
     this.home.stopCover(project.id);
     await this.saves.flush();
     this.home.urls.clear();
-    const [photos,history,routes,folders,pending]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
-      this.db.related('routes',project.id),this.db.related('folders',project.id),this.db.related('ingest',project.id)]);
+    const [photos,history,routes,folders,pending,graphics]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
+      this.db.related('routes',project.id),this.db.related('folders',project.id),this.db.related('ingest',project.id),this.canDevelop()]);
+    this.catalogOnly=!graphics;
+    this.app.classList.toggle('catalog-only',this.catalogOnly);
+    if(!graphics)notify('Режим каталога · WebGL 2 недоступен. Можно работать с EXIF, треками и JSON.','info',9000);
     this.project=project;
     attachSources(photos,folders);
     this.survey.enter(routes,folders);
@@ -170,7 +182,8 @@ class AirFrames {
       '<span class="grow"></span><div class="row history">'+button('undo','undo-2','Отменить · Ctrl Z')+button('redo','redo-2','Повторить · Ctrl Shift Z')+'</div>'+
       '<div class="row transfer">'+separator+button('copy','copy','Копировать настройки · Ctrl C')+button('paste','clipboard-paste','Применить настройки · Ctrl V')+'</div>'+
       '<div class="row top-actions">'+button('import-menu','image-plus','Добавить','quiet import-menu','data-hint="Добавить фото или папку"')+
-      button('full-export','download','Экспорт','secondary','id="fullExport" data-hint="Полный экспорт · Ctrl E"',16)+
+      (this.catalogOnly?button('full-export','download','Экспорт JSON','primary','id="fullExport" data-hint="Экспорт метаданных · Ctrl E"',16):
+        button('full-export','download','Экспорт','secondary','id="fullExport" data-hint="Полный экспорт · Ctrl E"',16))+
       button('web-export','zap','Быстрый экспорт для веба','primary','id="quickExport"',16)+'</div>'+
       button('toggle-inspector','panel-right','Показать инспектор','iconbtn','id="showInspector" hidden');
     this.saveState(this.status);this.headerState();
@@ -191,6 +204,7 @@ class AirFrames {
     const photo=this.byId(id);
     if(!photo)return;
     if(photo.pending)return this.prioritize(id,true);
+    if(this.catalogOnly){if(id!==this.activeId)this.select([id],id);return this.survey.info(photo);}
     if(id!==this.activeId)this.inspector.finishCrop();
     this.pendingFocus=null;
     this.commit();this.invalidate();
@@ -255,7 +269,7 @@ class AirFrames {
     clearTimeout(this.busyTimer);$('#busyView').hidden=true;
   }
   render(fast=false) {
-    if(!this.active||!this.project) return;
+    if(!this.active||!this.project||this.catalogOnly) return;
     this.fast=fast;
     this.renderId++;
     if(this.scheduled)return;
@@ -412,6 +426,8 @@ class AirFrames {
       return;
     }
     if(!this.active)return;
+    if(this.catalogOnly&&rows?.some(r=>r.id===this.activeId&&r.after.association!==undefined)&&!this.inspector.root.hidden)
+      this.inspector.show();
     if(rows&&!rows.some(r=>r.id===this.activeId&&r.after.state)){
       if(this.page==='detail'){this.detail.tools();this.detail.film();}
       return;
@@ -454,7 +470,7 @@ class AirFrames {
     },450));
   }
   runThumbnails() {
-    if(!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size||this.pendingThumbs.size>=parallelism) return;
+    if(this.catalogOnly||!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size||this.pendingThumbs.size>=parallelism) return;
     const that=this;
     function* queue(){
       for(const id of that.board.visible)if(that.dirtyThumbs.has(id))yield id;
@@ -628,7 +644,7 @@ class AirFrames {
       } catch(e) {failures.push(file.name+' · '+e.message);}
     }
     if(this.page==='home')this.home.show('styles');
-    else if(this.active) {this.inspector.thumbKey=null;this.inspector.changeMode('styles');}
+    else if(this.active&&!this.catalogOnly) {this.inspector.thumbKey=null;this.inspector.changeMode('styles');}
     if(failures.length)notify(failures.join(' · '),'error',6800);
     else notify(count?'Импортировано пресетов · '+count:'Эти пресеты уже в библиотеке','success');
   }
@@ -679,6 +695,8 @@ class AirFrames {
     if(key.startsWith('survey-'))return this.survey.action(key.slice(7),target);
     if(key.startsWith('rail-'))return this.rail.action(key.slice(5),target);
     if(key.startsWith('frame-'))return this.board.cardAction(key.slice(6),target);
+    if(this.catalogOnly&&(['copy','paste','reset'].includes(key)||key.startsWith('i-')&&key!=='i-meta'))
+      return notify('Для проявки включите аппаратное ускорение и перезапустите браузер.');
     if(key.startsWith('i-')&&this.active)return this.inspector.action(key.slice(2),target);
     if(this.inspector.cropDraft&&['copy','paste','web-export','full-export','reset'].includes(key))
       this.inspector.changeMode('done');
@@ -691,8 +709,8 @@ class AirFrames {
           '<div class="row pop-rating">'+stars(this.active.rating)+separator+
           button('flag','flag','Отобрать','iconbtn','aria-pressed="'+(this.active.flag===1)+'"',16)+
           button('reject','flag-off','Отклонить','iconbtn','aria-pressed="'+(this.active.flag===-1)+'"',16)+'</div><hr>'+
-          item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
-          item('reset','rotate-ccw','Сбросить проявку')+'<hr>':'')+
+          (this.catalogOnly?'':item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
+          item('reset','rotate-ccw','Сбросить проявку')+'<hr>'):'')+
         item('rename','pencil','Переименовать')+'<hr>'+this.survey.menu()+'<hr>'+
         item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
         '<hr>'+item('home','layout-dashboard','Мои проекты'));

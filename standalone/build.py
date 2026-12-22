@@ -95,7 +95,7 @@ s=splice(s,"    const worker=new Worker(","    worker.onmessage=", """    const 
 """)
 s=change(s,'    slot.worker.terminate();','    slot.port.close();\n    slot.worker.terminate();')
 s=change(s,'    worker.onmessage=({data})=>{','    worker.onmessage=async({data})=>{')
-s=change(s,'      slot.task=null;',"""      if(data.name==='NoWorkerGL'&&!slot.local&&!task.transfer.length&&await enableWindowGPU()){
+s=change(s,'      slot.task=null;',"""      if(data.name==='WebGLUnavailable'&&!slot.local&&!task.transfer.length&&await enableWindowGPU()){
         if(!this.workers.includes(slot)||slot.task!==task)return;
         slot.task=null;
         this.remove(slot);
@@ -113,9 +113,6 @@ write('core/pool.js',s)
 
 s="import {attachBundle,asset} from './embedded-worker.js';\n"+source('workers/develop.js')
 s=change(s,'let renderer, originalDirectory;','let renderer;')
-s=change(s,"  renderer??=await createRenderer({lazy:true});\n  const frame=await decode(file,name,{meta});","  const frame=await decode(file,name,{meta});")
-s=change(s,"  const {file,name}=data;\n  const meta=await readMetadata(file);",
-         "  const {file,name}=data;\n  renderer??=await createRenderer({lazy:true});\n  const meta=await readMetadata(file);")
 s=splice(s,'  originalDirectory??=', 'async function prepare(data,level,signal)',"""  return asset('originals',data.id);
 }
 """)
@@ -167,8 +164,7 @@ s=change(s,'instance??=makeDecoder().catch(',
             "instance??=unpack('libraw').then(bytes=>makeDecoder({wasmBinary:new Uint8Array(bytes),locateFile:name=>name})).catch(")
 write('engine/decode.js',s)
 s=source('engine/gpu.js')
-s=change(s,"throw new Error('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение в браузере.');",
-         "throw new DOMException('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение или откройте файл в Chrome или Edge.','NoWorkerGL');")
+assert "'WebGLUnavailable'" in s
 shader_map={f.stem:f.read_text() for f in sorted((A/'src/shaders').glob('*.glsl'))}
 assert len(shader_map)==23
 s=splice(s,'async function shaderFiles(){','export async function createGPU(', """async function shaderFiles(){

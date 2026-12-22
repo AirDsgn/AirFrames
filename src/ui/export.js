@@ -47,6 +47,7 @@ export class Exporter {
   }
   show(quick=true,anchor=null) {
     if(this.busy) {this.app.showJobs();return;}
+    if(this.app.catalogOnly)return reconstructionDialog(this);
     const photos=this.app.exportable();
     if(!photos.length) return notify('Сначала добавьте фотографии');
     const count=plural(photos.length);

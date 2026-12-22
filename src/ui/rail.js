@@ -208,6 +208,10 @@ export class ProjectRail {
   }
   loadCover(photo){
     const node=this.rows.get(photo?.id);
+    if(node&&photo?.meta&&!photo.pending&&!photo.thumb&&this.app.catalogOnly){
+      $('.cat-img',node).textContent=photo.meta.format;
+      return;
+    }
     if(!node||!photo?.thumb||node.thumb===photo.thumb) return;
     if(node.source)this.urls.drop(node.source);
     node.thumb=photo.thumb;node.source=this.urls.add(photo.thumb);

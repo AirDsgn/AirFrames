@@ -5,6 +5,7 @@ import {setAspect,rotateCrop,sizeOf} from '../engine/geometry.js';
 import {CropDraft} from '../core/crop.js';
 import {applyXMP} from '../xmp/presets.js';
 import {preview,photoInput} from '../core/pool.js';
+import {photoDetails} from './shot.js';
 
 const groups=[
   ['tone','Свет'],['wb','Баланс белого'],['presence','Присутствие'],
@@ -46,8 +47,18 @@ export class Inspector {
     const meta=photo.meta, data=cameraData(meta);
     const clip=(side,label,bit)=>'<button data-action="i-clip-'+bit+'" data-clip="'+side+'" aria-label="'+label+'" data-hint="'+label+'" aria-pressed="'+!!(this.warn&bit)+'"><svg viewBox="0 0 12 12"><path d="M6 1.5 11 10H1Z"/></svg></button>';
     const title=this.app.selection.size>1?'Выбрано '+this.app.selection.size+' · '+photo.name:photo.name;
-    this.root.innerHTML='<div class="photo-info'+(this.mobileHist?' expanded':'')+'"><div class="row filename"><strong class="cut" data-hint="'+escape(photo.name)+'">'+escape(title)+'</strong><span class="file-type">'+escape(meta.format)+'</span><span class="grow"></span>'+
-      button('i-hist','chart-spline','Гистограмма','iconbtn hist-toggle','aria-pressed="'+!!this.mobileHist+'"',16)+button('i-meta','info','Сведения о кадре','iconbtn','',16)+button('hide-inspector','x','Скрыть инспектор','iconbtn','',17)+'</div>'+
+    const head='<div class="photo-info'+(this.mobileHist?' expanded':'')+'"><div class="row filename"><strong class="cut" data-hint="'+escape(photo.name)+'">'+escape(title)+'</strong><span class="file-type">'+escape(meta.format)+'</span><span class="grow"></span>'+
+      (this.app.catalogOnly?'':button('i-hist','chart-spline','Гистограмма','iconbtn hist-toggle','aria-pressed="'+!!this.mobileHist+'"',16))+
+      button('i-meta','info','Сведения о кадре','iconbtn','',16)+button('hide-inspector','x','Скрыть инспектор','iconbtn','',17)+'</div>';
+    if(this.app.catalogOnly){
+      this.root.innerHTML=head+'</div><div class="develop-scroll catalog-shot">'+
+        '<div class="survey-note"><strong>Режим каталога</strong><small>Можно работать с EXIF, часами камер и GPX. Для проявки и экспорта фото нужен WebGL 2. Включите графическое ускорение и перезапустите браузер.</small></div>'+
+        photoDetails(this.app.survey,photo)+'</div>';
+      if(!fresh)$('.develop-scroll',this.root).scrollTop=prev;
+      this.app.headerState();
+      return;
+    }
+    this.root.innerHTML=head+
       '<div class="histogram"><svg id="hist" role="img" aria-label="Гистограмма RGB и яркости" viewBox="0 0 255 96" preserveAspectRatio="none"></svg>'+
       '<button type="button" data-action="i-hist-scope" hidden></button>'+
       clip('shadows','Отсечка теней',1)+clip('lights','Отсечка светов',2)+'</div>'+

@@ -76,6 +76,7 @@ export class Home {
       project.coverRevision===coverRevision&&this.app.projects.includes(project);
     run(async()=>{
       try{
+        if(!await this.app.canDevelop())return;
         const photo=await this.app.db.get('photos',coverId);
         if(!current()||!photo||photo.revision!==coverRevision)return;
         const {thumb}=photo.thumbRevision===coverRevision&&photo.thumb?photo:
