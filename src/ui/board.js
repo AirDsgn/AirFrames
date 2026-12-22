@@ -128,7 +128,9 @@ export class Board {
   toggleControls(){
     this.app.prefs.cardTools=!this.app.prefs.cardTools;
     this.app.persistPrefs();
-    for(const p of this.app.photos)this.update(p);
+    for(const id of this.nodes.keys()){
+      const p=this.app.byId(id);if(p)this.update(p);
+    }
     this.tools();
   }
   cardAction(key,target){

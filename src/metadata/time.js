@@ -50,7 +50,8 @@ export const clockLabel=c=>c?stamp(c).replace('T',' ')+(c.offset==null?' · бе
 export const deltaLabel=n=>(n>0?'+':'')+n.toLocaleString('ru',{maximumFractionDigits:3})+' с';
 export function cameraLabel(meta={}){
   const make=meta?.make?.trim()||'',model=meta?.model?.trim()||'';
-  return model&&make&&model.toLowerCase().startsWith(make.split(/\s+/)[0].toLowerCase())?model:
+  return model&&make&&(model.toLowerCase().startsWith(make.split(/\s+/)[0].toLowerCase())||
+    /^RICOH(?:\s+IMAGING)?\b/i.test(make)&&/^PENTAX\b/i.test(model))?model:
     [make,model].filter(Boolean).join(' ')||'Камера неизвестна';
 }
 export function cameraId(meta){

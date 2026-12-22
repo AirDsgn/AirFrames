@@ -17,7 +17,8 @@ export function atExport(photo,context,metadata){
 }
 export function cameraRecord(meta,project){
   const s=sensorFor(meta,project);
-  return {id:cameraId(meta),make:meta.make??null,model:meta.model??null,
+  const id=cameraId(meta);
+  return {id:id==='unknown'?null:id,make:meta.make??null,model:meta.model??null,
     sensorWidthMm:s.width,sensorHeightMm:s.height,sensorSource:s.source,monochrome:s.monochrome};
 }
 export function photoRecord(p,out,ctx){
@@ -44,6 +45,7 @@ export function photoRecord(p,out,ctx){
     sources.timeCorrected=c.seconds||c.zone!=null?'manual-offset':'original';
   }
   if(gps?.source)sources.gps=gps.source;
+  if(gps?.via)sources.gpsVia=gps.via;
   if(policy.gps&&m.sources?.azimuth)sources.azimuth=m.sources.azimuth;
   if(m.sources?.sourceOrientation)sources.orientation=m.sources.sourceOrientation;
   const track=gps?.trackId?{id:gps.trackId,segment:gps.segment,gapSeconds:gps.gapSeconds,
@@ -81,7 +83,7 @@ export function manifest(photos,context,settings){
   const cameras=new Map();
   if(policy.camera)for(const p of photos){
     const id=cameraId(p.meta);
-    if(!cameras.has(id))cameras.set(id,cameraRecord(p.meta,context.project));
+    if(id!=='unknown'&&!cameras.has(id))cameras.set(id,cameraRecord(p.meta,context.project));
   }
   const header={schemaVersion,projectId:context.project.id};
   return {...context,policy,header,groups,membership,cameras:Array.from(cameras.values()),jsonOnly:!!settings.jsonOnly,

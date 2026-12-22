@@ -44,7 +44,7 @@ AirFrames S и D обучены для этой поставки на синте
 |Файл|SHA-256|
 |---|---|
 |`wasm/libraw.mjs`|`a778a6018afa9b9df5401e33315d2736e5c8cfc0c9f5bf74bac7c8e55f584695`|
-|`wasm/libraw.wasm`|`5009ca12ba281ed68756d7d3b65a01df878580d07378f14a96d23bf75c24c0b9`|
+|`wasm/libraw.wasm`|`71027352b1f7e3301ab18dfe6b572a969301c80ddba25d811963df70f159b11e`|
 |`wasm/src/libraw.tar.gz`|`83626bd442484611d6c1e525858e3e3dc8e61b844e65b6498ec11b9a99963636`|
 |`wasm/airframes-s.onnx`|`a0aa4718d374e7c3878a8a4a7143a7c4630b43d2c4c3675cb421248a61e3ce47`|
 |`wasm/airframes-d.onnx`|`f5be807fded8e7f58785a0506c9646be825562887c9d56316eb4bc59fd5699ce`|

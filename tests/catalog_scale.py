@@ -6,7 +6,7 @@ import time
 from bridgeqa import editor
 from field_workflow import load,fixtures,attach,ready
 
-def exercise(p,root,out,count):
+def exercise(p,root,out,count,operations=False):
     load(p,root)
     p.evaluate("""async()=>{await af.saves.flush();await af.goHome()}""")
     report=p.evaluate("""async count=>{
@@ -75,6 +75,40 @@ def exercise(p,root,out,count):
     cdp.send('HeapProfiler.collectGarbage')
     report['heapMiB']=round(cdp.send('Runtime.getHeapUsage')['usedSize']/1048576,1)
     report['dom']=cdp.send('Memory.getDOMCounters')
+    if operations:
+        # These synthetic rows deliberately have no corresponding original
+        # files on disk. A successful package must never open/decode them.
+        report['package']=p.evaluate("""async()=>{
+            const root=await navigator.storage.getDirectory(),start=performance.now();
+            const result=await af.exporter.start(af.survey.ordered(),{
+                reconstruction:true,title:'Descriptors',jsonOnly:true,mode:'full',format:'jpeg',
+                original:true,separate:true,neutral:true,destination:'folder',metadata:{gps:false}
+            },true,root);
+            const elapsedMs=performance.now()-start;
+            const packageRoot=await root.getDirectoryHandle(result.folder);
+            const file=await (await packageRoot.getFileHandle('metadata.json')).getFile();
+            const entries=new Set(result.results.map(x=>x.path));
+            const names=[];
+            for await(const name of packageRoot.keys())names.push(name);
+            return {names:names.sort(),bytes:file.size,elapsedMs,unique:entries.size};
+        }""")
+        assert report['package']['names']==['cameras.json','groups.json','metadata.json']
+        assert report['package']['unique']==count and report['package']['bytes']>count*1000
+        report['batch']=p.evaluate("""async()=>{
+            const start=performance.now(),all=af.photos;
+            af.mark('rating',4,all);
+            const queued=performance.now();
+            await af.saves.flush();
+            const committed=performance.now();
+            for(const x of [all[0],all[Math.floor(all.length/2)],all.at(-1)]){
+                if((await af.db.get('photos',x.id)).rating!==4)throw Error('Missing rating');
+            }
+            af.historyStep();await af.saves.flush();
+            if(all.some(p=>p.rating!==0))throw Error('Undo lost an item');
+            return {prepareMs:queued-start,commitMs:committed-queued,undoMs:performance.now()-committed};
+        }""")
+        cdp.send('HeapProfiler.collectGarbage')
+        report['heapAfterBatchMiB']=round(cdp.send('Runtime.getHeapUsage')['usedSize']/1048576,1)
     assert not p.evaluate('af.errorLog')
     (out/'scale.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps(report,indent=2))
@@ -83,11 +117,12 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('output',type=Path)
     parser.add_argument('--count',type=int,default=10000)
+    parser.add_argument('--operations',action='store_true',help='Also stream a JSON-only folder, apply and undo a batch rating')
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     with editor() as p:
         p.on('pageerror',lambda e:print('Page error',str(e)[:260],flush=True))
-        try:exercise(p,fixtures(args.output/'fixtures'),args.output,args.count)
+        try:exercise(p,fixtures(args.output/'fixtures'),args.output,args.count,args.operations)
         except Exception:
             p.screenshot(path=args.output/'failure.png')
             raise

@@ -10,27 +10,31 @@ export function distanceM(a,b){
   const h=Math.sin(dy/2)**2+Math.cos(a.latitude*rad)*Math.cos(b.latitude*rad)*Math.sin(dx/2)**2;
   return 12742017.6*Math.asin(Math.sqrt(Math.min(1,h)));
 }
-export const hasLocation=g=>Number.isFinite(g?.latitude)&&Number.isFinite(g?.longitude);
+export const hasLocation=g=>Number.isFinite(g?.latitude)&&Math.abs(g.latitude)<=90&&
+  Number.isFinite(g?.longitude)&&Math.abs(g.longitude)<=180;
 const inRange=(s,min,max)=>{
-  if(s==null||String(s).trim()==='')return null;
+  if(s==null||!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?$/.test(String(s).trim()))return null;
   const n=Number(s);
   return Number.isFinite(n)&&n>=min&&n<=max?n:null;
 };
 const children=(e,n)=>Array.from(e.children).filter(c=>c.localName===n);
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 
+const extensions=new Set(['speed','course','bearing','heading','accuracy','horizontalaccuracy','hacc','gpsaccuracy',
+  'hdop','vdop','pdop']);
 function point(node){
   const fields=Object.create(null);
   for(const c of node.children){
     if(c.localName==='extensions'){
       for(const t of c.getElementsByTagName('*')){
-        if(!t.childElementCount)fields[t.localName.toLowerCase()]=t.textContent.trim();
+        const key=t.localName.toLowerCase();
+        if(!t.childElementCount&&extensions.has(key))fields[key]??=t.textContent.trim();
       }
-    }else fields[c.localName]=c.textContent.trim();
+    }else if(!c.childElementCount&&c.namespaceURI===node.namespaceURI)fields[c.localName]=c.textContent.trim();
   }
   const latitude=inRange(node.getAttribute('lat'),-90,90),longitude=inRange(node.getAttribute('lon'),-180,180);
   const ms=instant(readClock(fields.time));
-  if(latitude==null||longitude==null||ms==null||fields.fix==='none')return null;
+  if(latitude==null||longitude==null||ms==null||fields.fix?.toLowerCase()==='none')return null;
   const courseDeg=inRange(fields.course??fields.bearing??fields.heading,0,360);
   return {ms,latitude,longitude,altitudeM:inRange(fields.ele,-12000,100000),
     speedMps:inRange(fields.speed,0,1e4),courseDeg:courseDeg===360?0:courseDeg,
@@ -147,7 +151,9 @@ export function trackBlob(tracks){
   const tag=(k,v)=>v==null?'':'<'+k+'>'+v+'</'+k+'>';
   let buffer='';
   for(const trk of tracks){
-    buffer+='<trk>\n';
+    // Cross-reference the opaque ID from metadata.json without including
+    // the original GPX filename or any user-entered waypoints/notes.
+    buffer+='<trk>\n'+(/^[a-f0-9-]{36}$/i.test(trk.id)?tag('name',trk.id)+'\n':'');
     for(const seg of trk.segments){
       buffer+='<trkseg>\n';
       for(const p of seg){

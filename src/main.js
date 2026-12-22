@@ -2,6 +2,7 @@ import {Catalog,SaveQueue,newProject,cleanPhoto} from './core/storage.js';
 import {accepts,pickFolder,dropFiles,isImage} from './core/files.js';
 import {defaults} from './core/settings.js';
 import {proxyBound} from './engine/proxies.js';
+import {needsMonoPreview} from './metadata/read.js';
 import {preview,indexing,photoInput,parallelism} from './core/pool.js';
 import {builtinPresets,parseXMP} from './xmp/presets.js';
 import {$,$$,icon,button,brand,escape,separator,plural,modal,dialogOpen,closeDialog,popup,closePopup,confirmAction,
@@ -87,7 +88,7 @@ class AirFrames {
   }
   storePhotos(list) {
     const ready=list.filter(p=>p&&!p.pending&&!this.removing?.has(p.id));
-    if(ready.length)this.saves.put('photos',...ready.map(cleanPhoto));
+    if(ready.length)this.saves.putList('photos',ready.map(cleanPhoto));
   }
   projectStats(){
     const valid=this.photos.filter(p=>!p.pending);
@@ -111,6 +112,12 @@ class AirFrames {
     attachSources(photos,folders);
     this.survey.enter(routes,folders);
     project.count=photos.length;
+    for(const p of photos)if(needsMonoPreview(p.meta)){
+      // Pre-1.2 single-plane previews could be almost black. Never use
+      // this cache for rendering, even while the new thumbnail is queued.
+      p.meta={...p.meta,proxy:null,rebuildMono:true};
+      p.thumbRevision=-1;
+    }
     this.photos=photos.sort((a,b)=>a.order-b.order);
     this.index=new Map(this.photos.map(p=>[p.id,p]));
     this.history=history||{id:project.id,past:[],future:[]};
@@ -458,8 +465,16 @@ class AirFrames {
       this.pendingThumbs.set(id,p);
       const selected=p===this.active&&this.activeInView;
       const job=selected?preview:indexing;
-      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb,tile})=>{
+      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb,tile,calibration})=>{
         if(this.byId(id)!==p||p.revision!==revision||this.removing?.has(id))return;
+        if(calibration){
+          const {rebuildMono,...rest}=p.meta;
+          p.meta={...rest,...calibration};
+          if(calibration.rawChannels===1){
+            p.meta.monochrome=true;
+            p.meta.sources={...p.meta.sources,monochrome:'libraw'};
+          }
+        }
         p.thumb=thumb;p.tile=tile;p.thumbRevision=revision;
         this.dirtyThumbs.delete(id);
         this.board.update(p);this.storePhotos([p]);
@@ -559,6 +574,28 @@ class AirFrames {
       return;
     }
   }
+  async scanInputs(read){
+    const project=this.project;
+    const job={id:crypto.randomUUID(),title:'Чтение папки',total:0};
+    let last=-1;
+    job.check=count=>{
+      if(job.cancelled||project!==this.project)throw new DOMException('Остановлено','AbortError');
+      if(count===last||count%50!==0)return;
+      last=count;job.note='Найдено файлов · '+count;
+      this.imports.set(job.id,job);this.showJobs();
+    };
+    let result;
+    try{
+      // Capture dropped handles synchronously during the drop event.
+      result=await read(job);
+      job.check(result.files.length);
+    }catch(e){
+      if(e.name==='AbortError')return;
+      if(read===pickFolder&&['NotAllowedError','SecurityError'].includes(e.name))return $('#directory').click();
+      throw e;
+    }finally{this.imports.delete(job.id);this.showJobs();}
+    return this.addFiles(result.files,result.name);
+  }
   async addFiles(files,folderName,options={}) {
     const xmp=files.filter(file=>/\.xmp$/i.test(file.name));
     if(xmp.length) await this.importXmp(xmp);
@@ -594,6 +631,8 @@ class AirFrames {
   }
   showJobs() {
     const container=$('#jobs');
+    const parent=this.page==='home'?this.app:$('#stage');
+    if(container.parentNode!==parent)parent.append(container);
     const jobs=[...this.imports.values(),this.exporter.job].filter(Boolean);
     container.hidden=!jobs.length;
     this.app.classList.toggle('importing',this.imports.size>0);
@@ -610,9 +649,10 @@ class AirFrames {
         container.append(el);
       }
       old.delete(id);
-      const count=$('.completed',el),txt=job.done+' / '+job.total;
+      const count=$('.completed',el),txt=job.total?job.done+' / '+job.total:'';
       if(count.textContent!==txt)count.textContent=txt;
-      $('progress',el).value=job.progress;
+      if(job.total)$('progress',el).value=job.progress;
+      else $('progress',el).removeAttribute('value');
       const note=$('small',el);
       note.hidden=!job.note;
       if(note.textContent!==(job.note||''))note.textContent=job.note||'';
@@ -623,10 +663,7 @@ class AirFrames {
     switch(key){
       case 'add-files':return $('#files').click();
       case 'add-folder':
-        if(window.showDirectoryPicker) {
-          try {const {files,name}=await pickFolder();return this.addFiles(files,name);}
-          catch(error){if(error.name==='AbortError')return;}
-        }
+        if(window.showDirectoryPicker)return this.scanInputs(pickFolder);
         return $('#directory').click();
       case 'import-xmp':return $('#presetsInput').click();
       case 'settings':return preferences(this);
@@ -828,7 +865,7 @@ class AirFrames {
     window.addEventListener('drop',e=>{
       e.preventDefault();depth=0;drop.hidden=true;
       if(dialogOpen())return;
-      dropFiles(e.dataTransfer).then(({files,name})=>this.addFiles(files,name)).catch(report);
+      this.scanInputs(task=>dropFiles(e.dataTransfer,task)).catch(report);
     });
     const flush=()=>{
       if(this.pendingEdit)this.commit();

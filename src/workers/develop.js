@@ -95,6 +95,17 @@ async function thumbnail(source,state,limit=proxyBound) {
     return await canvas.convertToBlob({type:'image/webp',quality:.91});
   } finally {renderer.gpu.release(target);}
 }
+async function cardPreview(data,source){
+  const thumb=await thumbnail(source,data.state);
+  let calibration;
+  if(data.meta?.rebuildMono&&source.meta.rawChannels){
+    const {rawChannels,scale}=source.meta;
+    calibration={rawChannels,scale,proxy:null};
+    // Both cover and thumbnail ask prepare() for the unedited board plane.
+    if(!data.folderId)calibration.proxy=await writeProxy(data.id,renderer.gpu,source);
+  }
+  return {thumb,tile:await contactTile(thumb),calibration};
+}
 async function indexFile(data,signal) {
   const {file,name}=data;
   const meta=await readMetadata(file);
@@ -160,10 +171,7 @@ async function work(kind,data,signal,check) {
   if(kind==='export'||kind==='thumbnail') {
     const source=await prepare(data,kind==='export'?'source':'board',signal);
     try {
-      if(kind==='thumbnail'){
-        const thumb=await thumbnail(source,s);
-        return {thumb,tile:await contactTile(thumb)};
-      }
+      if(kind==='thumbnail')return await cardPreview(data,source);
       const result=await renderExport(renderer,source,s,data.options,network,fraction=>signal({phase:'tiles',fraction}));
       const crc=data.options.archive?await crc32(result.blob):undefined;
       return {...result,crc,stats:gpu.stats(),provider:network.provider,decoded:data.meta?.previewOnly?source.meta:null};
@@ -171,8 +179,7 @@ async function work(kind,data,signal,check) {
   }
   if(kind==='cover') {
     const source=await prepare(data,'board',signal);
-    const thumb=await thumbnail(source,s);
-    return {thumb,tile:await contactTile(thumb)};
+    return cardPreview(data,source);
   }
   if(kind==='presets') {
     const source=await prepare(data,'mini',signal);

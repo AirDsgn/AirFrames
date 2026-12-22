@@ -12,6 +12,7 @@ const near=(actual,expected,epsilon=.06)=>assert.ok(Number.isFinite(actual)&&Mat
 const w={model:'RICOH GR IV Monochrome',width:6192,height:4128,focal:18.3,sourceOrientation:1};
 const t={model:'PENTAX K-3 Mark III Monochrome',width:6192,height:4128,focal:77,sourceOrientation:1};
 const crop=defaultCrop();
+assert.equal(cameraId({...t,make:'RICOH IMAGING COMPANY, LTD.'}),cameraId({...t,make:'PENTAX'}));
 for(const [meta,h,v] of [[w,65,45.9],[t,17.2,11.5]]){
   for(let orientation=1;orientation<=8;orientation++){
     const turned=orientation>=5;

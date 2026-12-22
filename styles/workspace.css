@@ -162,6 +162,8 @@ button.batch-apply {background:#282828;padding:8px 12px;font-size:12px;border-ra
 #jobs,#busyView {position:absolute;z-index:9;left:18px}
 #busyView {top:65px;font-size:11px;display:flex;gap:6px;align-items:center;border-radius:7px;padding:5px 9px;background:#141414ca;color:white;pointer-events:none}
 #jobs {bottom:92px;display:grid;gap:8px;width:min(265px,calc(100% - 36px))}
+#app[data-page=home]>#jobs {position:fixed;bottom:20px}
+.progress-job progress:indeterminate {opacity:.65}
 .progress-job {background:#242424f7;border-radius:12px;box-shadow:var(--lift);border:1px solid var(--rim);padding:10px 14px;font-size:12px;font-variant-numeric:tabular-nums}
 .progress-job button.iconbtn {height:22px;width:22px}
 .progress-job progress {height:5px;display:block;width:100%;appearance:none;margin:8px 0 4px}

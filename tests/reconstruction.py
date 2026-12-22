@@ -71,6 +71,7 @@ def package(p,root,out):
         assert groups[0]['members'][0]['photoId']==p.evaluate('secondId')
         assert groups[0]['members'][0]['status']=='confirmed'
         route=ElementTree.fromstring(z.read(base+'track.gpx'))
+        assert route.find('.//{*}trk/{*}name').text==next(r['track']['id'] for r in data['photos'] if r.get('track'))
         assert len(route.findall('.//{*}trkseg'))==2 and len(route.findall('.//{*}trkpt'))==6
         assert len({r['relativePath'] for r in data['photos']})==2
         for row in data['photos']:

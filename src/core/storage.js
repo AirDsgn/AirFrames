@@ -52,22 +52,36 @@ export class Catalog {
     const keys=[...new Set([...Object.keys(upserts),...Object.keys(removals)])];
     if(!keys.length) return;
     const tx=this.db.transaction(keys,'readwrite');
+    let failure;
     const done=new Promise((resolve,reject)=>{
       tx.oncomplete=()=>resolve();
-      tx.onabort=tx.onerror=()=>reject(tx.error||new Error('Запись каталога прервана'));
+      tx.onabort=()=>reject(failure||tx.error||new Error('Запись каталога прервана'));
     });
-    try {
-      for(const [table,values] of Object.entries(upserts))
-        for(const item of values)tx.objectStore(table).put(item);
-      for(const [table,ids] of Object.entries(removals))
-        for(const id of ids)tx.objectStore(table).delete(id);
-    } catch(error) {
-      // Synchronous failures (invalid keys, structured-clone errors) must
-      // abort earlier requests in the same transaction too.
-      tx.abort();
-      await done.catch(()=>{});
-      throw error;
+    // Queue a bounded number of structured clones at a time. An IDB
+    // success callback runs while this same transaction is active, so a
+    // late invalid row still rolls back the entire edit including history.
+    function* requests(){
+      for(const [table,values] of Object.entries(upserts)){
+        const store=tx.objectStore(table);
+        for(const item of values)yield store.put(item);
+      }
+      for(const [table,ids] of Object.entries(removals)){
+        const store=tx.objectStore(table);
+        for(const id of ids)yield store.delete(id);
+      }
     }
+    const next=requests();
+    function batch(){
+      try{
+        let item;
+        for(let i=0;i<128;i++){
+          item=next.next();
+          if(item.done)return;
+        }
+        item.value.onsuccess=batch;
+      }catch(error){failure=error;tx.abort();}
+    }
+    batch();
     return done;
   }
   async store(id,blob,dir=this.originals) {
@@ -168,6 +182,9 @@ export class SaveQueue {
     this.tail=Promise.resolve();this.writes=0;this.failed=false;this.latest=new Map();
   }
   put(table,...values){
+    this.putList(table,values);
+  }
+  putList(table,values){
     if(!this.pending.has(table)) this.pending.set(table,new Map());
     const entries=this.pending.get(table);
     for(const value of values) entries.set(value.id,value);
@@ -178,7 +195,16 @@ export class SaveQueue {
   flush() {
     clearTimeout(this.timer);
     if(!this.pending.size) return this.tail;
-    const data=Object.fromEntries([...this.pending].map(([name,m])=>[name,structuredClone([...m.values()])]));
+    const data={};
+    for(const [name,m] of this.pending){
+      const rows=[...m.values()];
+      // cleanPhoto has already detached each row from the mutable card.
+      // Its state, metadata, tile and associations are replaced on edit.
+      // Cloning all nested LUTs and thumbnails at once doubles peak memory.
+      if(name==='photos')data[name]=rows;
+      else if(name==='history')data[name]=rows.map(h=>({...h,past:h.past.slice(),future:h.future.slice()}));
+      else data[name]=structuredClone(rows);
+    }
     this.pending.clear();
     // Each flush has its own snapshot. An older failed write cannot overwrite
     // a newer gesture which has already been queued for the same record.

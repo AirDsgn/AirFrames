@@ -47,6 +47,7 @@ def check(p,root,out):
         assert m['Composite:GPSLatitude']==50.25 and m['Composite:GPSLongitude']==-7.5
         assert m['Composite:GPSAltitude']==-4.5
         assert m['GPS:GPSHPositioningError']==2.3
+        assert m['GPS:GPSProcessingMethod']=='GPS'
         assert b'DO-NOT-COPY' not in target.read_bytes()
         assert all(not any(word in key for word in ['SerialNumber','ThumbnailImage','MakerNote']) for key in m)
         b=tags(bare,False)
@@ -129,6 +130,20 @@ def check(p,root,out):
     click(p,'full-export')
     assert p.is_checked('#keepGps') and p.is_checked('#withJson') and p.input_value('#keepTime')=='corrected'
     p.keyboard.press('Escape')
+    # Re-import the derived location, plus a photograph whose method of
+    # location acquisition was never stated. Do not invent a measurement.
+    p.locator('#files').set_input_files([root/'Unspecified.jpg',out/'A-002.jpg'])
+    ready(p,"af.photos.length===9&&!af.imports.size")
+    gps=p.evaluate("af.photos.find(x=>x.name==='A-002.jpg'&&x.meta.gps)?.meta.gps")
+    assert gps and gps['source']=='gpx-interpolated' and gps['estimated'] and gps['via']=='exif',gps
+    for fmt in ['jpeg','tiff']:
+        target=download(p,out/('unspecified.'+fmt),"()=>af.exporter.start([shot('Unspecified')],{format:'"+fmt+
+            "',mode:'full',single:true,metadata:{gps:true}})")
+        m=tags(target)
+        assert m['Composite:GPSLatitude']==50.25 and 'GPS:GPSProcessingMethod' not in m
+        # TIFF's mandatory method cannot truthfully be supplied from this source.
+        if fmt=='tiff':assert 'GPSProcessingMethod' in m.get('ExifTool:Warning','') and m['ExifTool:Validate']=='0 1 0'
+        else:assert m['ExifTool:Validate']=='0 0 0'
     print('OK · JPEG entropy stream unchanged, WebP/PNG pixels unchanged, TIFF 16-bit ICC, orientation, clock correction, GPX and removal of GPS')
 
 if __name__=='__main__':

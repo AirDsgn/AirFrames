@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 R = TiffImagePlugin.IFDRational
 
 def picture(path, camera='ricoh', clock='2026:12:19 14:55:01', sub='008', zone='+03:00',
-            gps=False, orientation=1, size=(480,320), zoom=1):
+            gps=False, orientation=1, size=(480,320), zoom=1, method=True):
     ricoh=camera=='ricoh'
     image=Image.new('RGB',size,'#b7b0aa' if ricoh else '#ece1cb')
     draw=ImageDraw.Draw(image)
@@ -28,7 +28,7 @@ def picture(path, camera='ricoh', clock='2026:12:19 14:55:01', sub='008', zone='
         40962:size[0],40963:size[1],41988:R(zoom),41989:28 if ricoh else 118,
         42035:'RICOH' if ricoh else 'PENTAX',42036:'GR IV LENS 18.3mm F2.8' if ricoh else 'smc PENTAX-FA 77mm F1.8 Limited',
         42033:'DO-NOT-COPY-BODY',42037:'DO-NOT-COPY-LENS',37500:b'private note',
-        37893:R(-5,2)}
+        37893:R(-5,2),37510:b'ASCII\0\0\0DO-NOT-COPY-COMMENT'}
     if clock:
         ex[36867]=clock
         if sub: ex[37521]=sub
@@ -37,6 +37,7 @@ def picture(path, camera='ricoh', clock='2026:12:19 14:55:01', sub='008', zone='
     if gps:
         e[34853]={0:bytes([2,3,0,0]),1:'N',2:(R(50),R(15),R(0)),3:'W',4:(R(7),R(30),R(0)),5:b'\x01',6:R(45,10),
                   7:(R(11),R(55),R(1008,1000)),12:'K',13:R(72,10),14:'T',15:R(72),16:'T',17:R(190),29:'2026:12:19',31:R(23,10)}
+        if method:e[34853][27]=b'ASCII\0\0\0GPS'
     image.save(path,exif=e.tobytes()) if str(path).endswith('.tif') else image.save(path,quality=94,exif=e)
     return path
 
@@ -44,6 +45,7 @@ def fixtures(directory):
     root=Path(directory)
     root.mkdir(exist_ok=True,parents=True)
     picture(root/'W-001.jpg',gps=True)
+    picture(root/'Unspecified.jpg',gps=True,method=False)
     picture(root/'A-002.jpg','pentax','2026:12:19 14:55:38',sub='008',orientation=6)
     picture(root/'A-003.jpg','pentax','2026:12:19 14:55:49',sub='190')
     picture(root/'W-004.jpg',clock='2026:12:19 14:55:31',sub='010')

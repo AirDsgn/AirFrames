@@ -59,7 +59,7 @@ function dms(v){
   const ticks=Math.round(Math.abs(v)*3600*1e6);
   return [Math.floor(ticks/36e8),Math.floor(ticks/6e7)%60,(ticks%6e7)/1e6];
 }
-function gpsTags(meta,location,format){
+function gpsTags(meta,location){
   const g=location||{},items=[];
   if(isNum(g.latitude)&&isNum(g.longitude)&&Math.abs(g.latitude)<=90&&Math.abs(g.longitude)<=180){
     items.push(ascii(1,g.latitude<0?'S':'N'),rational(2,dms(g.latitude)),
@@ -78,7 +78,7 @@ function gpsTags(meta,location,format){
   if(isNum(meta.azimuth)&&meta.azimuthRef)items.push(ascii(16,meta.azimuthRef),rational(17,meta.azimuth));
   if(isNum(g.accuracyM))items.push(rational(31,g.accuracyM));
   // MANUAL denotes a user-authorized external tag, never a simulated receiver fix.
-  const method=g.processingMethod??(g.source?.startsWith('gpx')||format==='tiff'?'MANUAL':null);
+  const method=g.processingMethod??(g.source?.startsWith('gpx')?'MANUAL':null);
   if(items.length&&method)items.push(undef(27,'ASCII\0\0\0'+method));
   return items.length?[byte(0,[2,3,0,0]),...items]:items;
 }
@@ -105,7 +105,7 @@ function photographicIFDs(meta,w,h,options){
     exif.push(ascii(36867,tag),ascii(36881,zoneString(time.offset)),ascii(37521,time.fraction));
   }
   const position=options.capture?.gps??meta.gps;
-  const gps=policy.gps?gpsTags(meta,policy.time==='none'?{...position,gpsTime:null}:position,options.format):[];
+  const gps=policy.gps?gpsTags(meta,policy.time==='none'?{...position,gpsTime:null}:position):[];
   if(gps.length&&position?.source?.startsWith('gpx')){
     const interpolation=position.source==='gpx-interpolated';
     exif.push(undef(37510,'ASCII\0\0\0AirFrames: estimated location from GPX '+(interpolation?'interpolation':'sample')));

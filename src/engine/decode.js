@@ -53,7 +53,7 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
     const pixels=d._decode_image(kind,ptr,bytes.byteLength,Number(half));
     if(!pixels) throw new Error((raw?'LibRaw':ext.toUpperCase())+' · '+text(d,0));
     const ix=d._image_info()/4;
-    const a=d.HEAPF32.subarray(ix,ix+40);
+    const a=d.HEAPF32.subarray(ix,ix+41);
     const [w,h,bits,flip,iso,exposure,aperture,focal,white,black,sensorW,sensorH,scale]=a;
     const orientation=kind===3?inputs.orientation||1:flip||1;
     const width=orientation>=5?h:w,height=orientation>=5?w:h;
@@ -62,11 +62,15 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
       codec:raw?'LibRaw '+text(d,4):kind===2?'libtiff 4.7.1':'libpng 1.6.55'};
     if (raw) Object.assign(metadata,{
       white,black,sensorW,sensorH,wb:Array.from(a.slice(24,27)),kelvin:asShotKelvin(Array.from(a.slice(27,36)),Array.from(a.slice(24,27))),
-      matrix:Array.from(a.slice(13,22)),scale,linearBits:16,rawLoader:text(d,6),
+      matrix:Array.from(a.slice(13,22)),scale,linearBits:16,rawLoader:text(d,6),rawChannels:a[40],
       activeInset:Array.from(a.slice(36,38)),sensorMargins:Array.from(a.slice(38,40))
     });
     if(raw){
       metadata.sources={...inputs.sources};
+      if(a[40]===1){
+        metadata.monochrome=true;
+        metadata.sources.monochrome='libraw';
+      }
       for(const [field,value] of Object.entries({make:text(d,1),model:text(d,2),lens:text(d,3),iso,exposure,aperture,focal})){
         if(!metadata[field]&&(typeof value==='string'?value.length:Number.isFinite(value)&&value>0)){
           metadata[field]=value;metadata.sources[field]='libraw';

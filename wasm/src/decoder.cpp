@@ -18,7 +18,7 @@ using Pixel = std::array<uint16_t, 4>;
 std::unique_ptr<LibRaw> raw;
 std::vector<Pixel> rgb;
 std::string strings[7];
-float meta[40]{};
+float meta[41]{};
 constexpr size_t pixelLimit = 120000000;
 bool valid(uint32_t w, uint32_t h) {
     return w && h && w <= 65535 && h <= 65535 && size_t(w) <= pixelLimit / h;
@@ -77,6 +77,16 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
     const int dy = int(crop.ctop) - int(s.top_margin);
     rc = raw->unpack();
     if (rc) return fail(LibRaw::strerror(rc));
+    // A single photosite channel has no colour balance. LibRaw's fallback
+    // estimates a very small multiplier from the lone populated plane when
+    // the camera does not provide RGB gains. That can quantize a monochrome
+    // DNG down to single-digit codes before our float renderer sees it.
+    meta[40] = d.idata.colors;
+    if (d.idata.colors == 1) {
+        p.use_camera_wb = 0;
+        p.use_auto_wb = 0;
+        std::fill_n(p.user_mul, 4, 1.f);
+    }
     if (!meta[2] && c.raw_bps) meta[2] = c.raw_bps;
     if (!meta[2] && c.maximum) meta[2] = std::ceil(std::log2(double(c.maximum) + 1));
     rc = raw->dcraw_process();
@@ -348,7 +358,7 @@ EMSCRIPTEN_KEEPALIVE int inspect_icc(uint8_t *bytes, unsigned size) {
 EMSCRIPTEN_KEEPALIVE float *image_info() { return meta; }
 EMSCRIPTEN_KEEPALIVE uint16_t *decode_image(int kind, uint8_t *bytes, size_t length, int half) {
     release_image();
-    std::fill_n(meta,40,0.f);
+    std::fill(std::begin(meta),std::end(meta),0.f);
     for (auto &s : strings) s.clear();
     try {
         if (kind == 1) return camera(bytes,length,half);

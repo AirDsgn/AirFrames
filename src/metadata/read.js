@@ -4,6 +4,13 @@ import {parse} from '../../wasm/exifr.mjs';
 import {readClock,stamp,zoneString} from './time.js';
 
 export const metadataVersion=1;
+export function needsMonoPreview(m){
+  if(!m?.raw||m.previewOnly||m.rawChannels)return false;
+  // The original wrapper copied a single plane into RGB with an identity
+  // matrix. Ordinary CFA shots have three gains or a non-identity matrix.
+  return !!(m.rebuildMono||m.monochrome||m.matrix?.length===9&&
+    m.matrix.every((n,i)=>n===(i%4===0?1:0))&&(!m.wb?.[0]||!m.wb?.[2]));
+}
 const pick=('Make Model LensMake LensModel Lens ISO ISOSpeed StandardOutputSensitivity ExposureTime FNumber ApertureValue '+
   'ShutterSpeedValue FocalLength FocalLengthIn35mmFormat ExposureCompensation DateTimeOriginal SubSecTimeOriginal '+
   'OffsetTimeOriginal TimeZoneOffset Orientation ExifImageWidth ExifImageHeight ImageWidth ImageHeight DigitalZoomRatio '+
@@ -11,7 +18,7 @@ const pick=('Make Model LensMake LensModel Lens ISO ISOSpeed StandardOutputSensi
   'GPSLatitude GPSLatitudeRef GPSLongitude GPSLongitudeRef GPSAltitude GPSAltitudeRef GPSDateStamp GPSTimeStamp GPSStatus '+
   'GPSProcessingMethod GPSMapDatum GPSDOP GPSHPositioningError GPSSpeed GPSSpeedRef GPSTrack GPSTrackRef GPSImgDirection GPSImgDirectionRef '+
   'ExposureProgram ExposureMode MeteringMode Flash LightSource WhiteBalance MaxApertureValue LensInfo DNGLensInfo '+
-  'PhotometricInterpretation SamplesPerPixel').split(' ');
+  'PhotometricInterpretation SamplesPerPixel UserComment').split(' ');
 const options={tiff:true,ifd0:true,ifd1:false,exif:true,gps:true,interop:false,translateValues:false,
   reviveValues:false,mergeOutput:true,pick};
 const text=v=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,300)||null:null;
@@ -117,12 +124,17 @@ function gps(tags){
   const courseDeg=range(tags.GPSTrack,0,359.999999);
   const location=latitude!=null&&longitude!=null;
   if(!location&&!gpsTime&&altitudeM==null&&speedMps==null&&courseDeg==null)return null;
-  const method=e=>typeof e==='string'?e:e?.length?new TextDecoder().decode(e).replace(/^ASCII\0\0\0/,'').replace(/\0+$/,''):null;
-  const value=method(tags.GPSProcessingMethod);
+  // Only a fixed marker written by this editor may carry an estimate across
+  // exports. Never store free-form UserComment fields, even in local JSON.
+  const method=e=>typeof e==='string'?e:e instanceof Uint8Array&&e.length<=128?
+    new TextDecoder().decode(e).replace(/^ASCII\0\0\0/,'').replace(/\0+$/,''):null;
+  const value=method(tags.GPSProcessingMethod),comment=method(tags.UserComment??tags.userComment);
+  const estimate=location&&value==='MANUAL'&&/^AirFrames: estimated location from GPX (interpolation|sample)$/.exec(comment);
   return {latitude:location?latitude:null,longitude:location?longitude:null,altitudeM,gpsTime,
     processingMethod:['GPS','CELLID','WLAN','MANUAL'].includes(value)?value:null,
     accuracyM:range(tags.GPSHPositioningError,0,1e7),dop:positive(tags.GPSDOP),speedMps,courseDeg,
-    courseRef:north(tags.GPSTrackRef),datum:text(tags.GPSMapDatum),source:'exif'};
+    courseRef:north(tags.GPSTrackRef),datum:text(tags.GPSMapDatum),source:'exif',
+    ...(estimate?{estimated:true,source:estimate[1]==='sample'?'gpx-sample':'gpx-interpolated',via:'exif'}:{})};
 }
 function poseXMP(head){
   // Only explicit camera / gimbal angles. Aircraft yaw and GPSTrack are travel information.
@@ -162,7 +174,9 @@ export function photographicTags(e,pose={}){
     clock,gps:gps(e),pitch:elevation??pose.pitch,roll:pose.roll,azimuth:azimuth??pose.azimuth,
     azimuthRef:azimuth==null?null:north(e.GPSImgDirectionRef)
   };
-  if(e.SamplesPerPixel===1&&[0,1].includes(e.PhotometricInterpretation))fields.monochrome=true;
+  // A single-channel LinearRaw DNG is already monochrome. A single-sample
+  // CFA DNG (32803) still needs demosaicing and may be a colour photograph.
+  if(e.SamplesPerPixel===1&&[0,1,34892].includes(e.PhotometricInterpretation))fields.monochrome=true;
   const meta={metadataVersion,sources:{}};
   for(const [key,value] of Object.entries(fields)){
     if(value==null)continue;

@@ -186,8 +186,9 @@ export function photoInfo(survey,p){
   const origin=k=>sourceNames[m.sources?.[k]]||null;
   const tagged=(value,key)=>value&&origin(key)?value+' · '+origin(key):value;
   const inGroup=survey.app.byId(p.association?.referencePhotoId);
-  const source=gps?.source==='gpx-interpolated'?'≈ GPX · интерполяция за '+fmt(gps.gapSeconds,' с'):
-    gps?.source==='gpx-sample'?'≈ GPX · точка трека':gps?.source==='exif'?'EXIF':null;
+  const source=gps?.source==='gpx-interpolated'?'≈ GPX · интерполяция'+(gps.gapSeconds!=null?' за '+fmt(gps.gapSeconds,' с'):' из EXIF'):
+    gps?.source==='gpx-sample'?'≈ GPX · точка трека'+(gps.via==='exif'?' из EXIF':''):
+    gps?.source==='exif'?(gps.processingMethod==='MANUAL'?'EXIF · ручная метка':'EXIF'):null;
   const body='<div class="shot-info">'+section('Файл',[
     ['Имя',p.name],['Оригинал',p.originalName||p.name],['ID',p.id],
     ['Сессия',p.sessionLabel||'Предыдущий импорт'],['Хранение',p.sourceHandle?'Связанная папка':'Копия в каталоге'],
