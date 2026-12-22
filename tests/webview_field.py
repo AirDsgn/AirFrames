@@ -1,11 +1,13 @@
-"""Run the field workflow in the shipped x64 Windows app on a fresh hosted runner.
+"""Run the field workflow in a WebView2 window on a fresh hosted Windows runner.
 
-Only the test process receives the WebView2 automation flags and a temporary
-profile. The release application does not start a debug server. No real
-catalog, host photo directory or OS file picker is used.
+An isolated Go build uses the exact staged assets and a temporary WebView2
+automation option. The release application does not start a debug server.
+No real catalog, host photo directory or OS file picker is used.
 """
 import argparse
 import base64
+import hashlib
+import json
 from contextlib import contextmanager
 from io import BytesIO
 import os
@@ -20,22 +22,51 @@ from playwright.sync_api import sync_playwright
 from field_workflow import click, field, fixtures
 
 
+def build_test_window(root, port):
+    # go-webview2 v1.0.23 replaces WEBVIEW2_* with explicit loader options.
+    # Supply a loopback Playwright port through that supported option in the
+    # test binary only. Nothing under desktop/, build/runtime or dist/ is edited.
+    stage = Path(__file__).resolve().parents[1] / 'build' / 'runtime'
+    original = stage / 'window_windows.go'
+    source = original.read_text(encoding='utf-8')
+    before = 'loader.WithAdditionalBrowserArguments(gpuOptions)'
+    assert source.count(before) == 1
+    testing = (f' --remote-debugging-port={port} --remote-debugging-address=127.0.0.1'
+               ' --enable-unsafe-swiftshader --use-angle=swiftshader')
+    after = f'loader.WithAdditionalBrowserArguments(gpuOptions + "{testing}")'
+    options = root / 'qa_window_windows.go'
+    options.write_text(source.replace(before, after),encoding='utf-8')
+    mapping = root / 'qa_window.json'
+    mapping.write_text(json.dumps({'Replace':{str(original):str(options)}}), encoding='utf-8')
+    binary = root / 'AirFrames.exe'
+    env = dict(os.environ, GOARCH='amd64', GOAMD64='v1', GOOS='windows', CGO_ENABLED='0',
+               GOWORK='off', GOFLAGS='-mod=readonly', GOTOOLCHAIN='local')
+    subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid= -H=windowsgui',
+                    '-tags=desktop','-overlay',str(mapping),'-o',str(binary),'.'],
+                   cwd=stage,env=env,check=True,timeout=150)
+    assert testing.encode() in binary.read_bytes()
+    return binary
+
+
 @contextmanager
 def webview(exe):
     if os.name!='nt' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Run the Windows UI check on the dedicated GitHub-hosted Windows runner.')
     with TemporaryDirectory(prefix='airframes-ui-',ignore_cleanup_errors=True) as root, sync_playwright() as pw:
-        profile=Path(root)/'profile'
-        local=Path(root)/'settings'
+        root=Path(root).resolve()
+        local=root/'settings'
+        profile=local/'AirDsgn'/'AirFrames'/'Desktop'/'WebView2'
         local.mkdir()
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=sock.getsockname()[1]
-        args=(f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
-              '--enable-unsafe-swiftshader --use-angle=swiftshader')
-        env=dict(os.environ,WEBVIEW2_USER_DATA_FOLDER=str(profile),LOCALAPPDATA=str(local),
-                 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=args)
-        proc=subprocess.Popen([exe.resolve()],env=env)
+        test_app=build_test_window(root,port)
+        packaged=exe.read_bytes()
+        assert b'--remote-debugging-port=' not in packaged
+        checksum=hashlib.sha256(packaged).digest()
+        del packaged
+        print('Starting isolated x64 WebView2 window',flush=True)
+        proc=subprocess.Popen([test_app],env=dict(os.environ,LOCALAPPDATA=str(local)))
         try:
             deadline=time.monotonic()+55
             browser=None
@@ -50,7 +81,7 @@ def webview(exe):
                 browser=pw.chromium.connect_over_cdp(f'http://127.0.0.1:{port}',timeout=15000)
                 break
             if browser is None:
-                raise RuntimeError(f'WebView2 did not start (status {proc.poll()})')
+                raise RuntimeError(f'WebView2 connection unavailable (status {proc.poll()}, profile {profile.is_dir()})')
             print('WebView2 runtime',browser.version,flush=True)
             ctx=browser.contexts[0]
             p=ctx.pages[0] if ctx.pages else ctx.wait_for_event('page',timeout=20000)
@@ -64,6 +95,7 @@ def webview(exe):
             if proc.poll() is None:
                 proc.terminate()
             proc.wait(timeout=20)
+            assert hashlib.sha256(exe.read_bytes()).digest()==checksum
 
 
 def verify(p,out):
@@ -135,4 +167,9 @@ if __name__=='__main__':
     cli.add_argument('out',type=Path)
     opt=cli.parse_args()
     with webview(opt.exe) as page:
-        verify(page,opt.out)
+        try:
+            verify(page,opt.out)
+        except Exception:
+            if urlsplit(page.url).hostname=='localhost':
+                page.screenshot(path=opt.out/'failure.png',timeout=6000)
+            raise
