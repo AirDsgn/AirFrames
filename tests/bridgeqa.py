@@ -5,6 +5,15 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 APP="AirFrames"
 ARCH={'x86_64':'amd64','aarch64':'arm64'}.get(platform.machine().lower(),platform.machine().lower())
 
+def picker(p, paths):
+    p.evaluate("""()=>{
+        document.getElementById('cardFiles')?.remove();
+        const el=document.createElement('input');el.id='cardFiles';
+        el.type='file';el.multiple=true;el.hidden=true;document.body.append(el);
+    }""")
+    p.locator('#cardFiles').set_input_files(paths)
+
+
 @contextlib.contextmanager
 def editor(native=False, *, profile=None, webgl=True):
     target=platform.system().lower()

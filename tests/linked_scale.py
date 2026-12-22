@@ -7,9 +7,8 @@ import argparse, json, struct, subprocess, time
 import numpy as np
 from PIL import Image
 import tifffile
-from bridgeqa import editor, portable
+from bridgeqa import editor, portable, picker
 from field_workflow import attach, ready, reload
-from import_safety import picker
 from metadata_export import download, tags
 from metadata_schema import validate
 

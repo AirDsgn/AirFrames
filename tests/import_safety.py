@@ -6,19 +6,10 @@ from pathlib import Path
 import argparse
 import hashlib
 import numpy as np
-from bridgeqa import editor, portable
+from bridgeqa import editor, portable, picker
 from field_workflow import attach, ready, fixtures, reload, click
 from fixtures import dng
 from metadata_export import tags, download
-
-
-def picker(p, paths):
-    p.evaluate("""()=>{
-        document.getElementById('cardFiles')?.remove();
-        const el=document.createElement('input');el.id='cardFiles';
-        el.type='file';el.multiple=true;el.hidden=true;document.body.append(el);
-    }""")
-    p.locator('#cardFiles').set_input_files(paths)
 
 
 def abort_transactions(p):

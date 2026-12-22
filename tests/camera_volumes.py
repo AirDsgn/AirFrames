@@ -8,11 +8,10 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from bridgeqa import ROOT, editor
+from bridgeqa import ROOT, editor, picker
 from camera_exif import GR3, compare
 from camera_inputs import file_hash
 from field_workflow import attach, reload
-from import_safety import picker
 from metadata_export import download
 from metadata_schema import validate
 from pentax_mono import inputs

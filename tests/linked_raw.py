@@ -2,7 +2,7 @@
 from zipfile import ZipFile
 import json
 from field_workflow import reload
-from import_safety import picker
+from bridgeqa import picker
 from metadata_export import download
 from metadata_schema import validate
 

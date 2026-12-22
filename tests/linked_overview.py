@@ -1,8 +1,8 @@
 """Measure indexing on an existing overview. Only incoming DNGs are files on disk."""
 import argparse
-from bridgeqa import editor
+from bridgeqa import editor, picker
 from field_workflow import load,fixtures
-from linked_scale import picker,template
+from linked_scale import template
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json

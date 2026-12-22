@@ -97,6 +97,8 @@ def ui(page,root,out):
     tail=chunks[1].read_bytes()
     chunks[1].unlink()
     expect_issue('Не найдена часть')
+    chunks[1].write_bytes(tail[:-1])
+    expect_issue('Размер собранного файла не совпал')
     chunks[1].write_bytes(bytes([tail[0]^1])+tail[1:])
     expect_issue('CRC32')
     chunks[1].write_bytes(tail)

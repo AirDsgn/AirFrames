@@ -2,9 +2,8 @@
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from bridgeqa import editor, portable
+from bridgeqa import editor, portable, picker
 from field_workflow import attach, click, ready, reload, fixtures
-from import_safety import picker
 
 
 def prepare(page,root):
@@ -80,7 +79,9 @@ def interrupted(page,out,hard=False):
     resume=page.locator('#dialog [data-action="rescan"]')
     resume.wait_for(state='visible')
     assert 'Продолжить' in resume.inner_text()
-    if not hard:
+    if hard:
+        page.locator('#dialog').screenshot(path=out/'resume-access.png',animations='disabled')
+    else:
         for w,h in [(1280,800),(390,640),(320,490)]:
             page.set_viewport_size({'width':w,'height':h})
             page.locator('#dialog').screenshot(path=out/f'resume-{w}.png',animations='disabled')
