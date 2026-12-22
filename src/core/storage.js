@@ -89,6 +89,7 @@ export class Catalog {
     let failure;
     const done=new Promise((resolve,reject)=>{
       tx.oncomplete=()=>{
+        if(failure){reject(failure);return;}
         for(const {id,project,thumb} of changed)this.remember(id,project,thumb);
         for(const id of removals.photos||[])this.thumbnails.delete(id);
         resolve();
@@ -121,9 +122,10 @@ export class Catalog {
       }
       for(const [table,ids] of Object.entries(removals)){
         const store=tx.objectStore(table);
+        const descriptors=table==='photos'?tx.objectStore('photoData'):null;
         for(const id of ids){
           yield store.delete(id);
-          if(table==='photos')yield tx.objectStore('photoData').delete(id);
+          if(descriptors)yield descriptors.delete(id);
         }
       }
     }
@@ -136,7 +138,20 @@ export class Catalog {
           if(item.done)return;
         }
         item.value.onsuccess=batch;
-      }catch(error){failure=error;tx.abort();}
+      }catch(error){
+        failure=error;
+        // An external abort can happen between the thumbnail and descriptor
+        // requests, including in a later batch. abort() then throws a second
+        // InvalidStateError. Always return the original completion promise,
+        // so callers observe exactly one rejection and wait for rollback.
+        try{tx.abort();}
+        catch(abortError){
+          if(abortError.name==='InvalidStateError'){
+            if(error.name==='TransactionInactiveError'||error.name==='InvalidStateError')
+              failure=new Error('Запись каталога прервана. Изменения не применены.');
+          }else failure=abortError;
+        }
+      }
     }
     batch();
     return done;

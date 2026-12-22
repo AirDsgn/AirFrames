@@ -21,8 +21,50 @@ def picker(p, paths):
     p.locator('#cardFiles').set_input_files(paths)
 
 
+def abort_transactions(p):
+    # Abort an actual transaction between an owner write and its descriptor,
+    # both synchronously and from a later batch's success callback.
+    attempt=p.evaluate("""async()=>{
+        const log=[],unhandled=[],proto=IDBObjectStore.prototype,put=proto.put;
+        const rejected=e=>unhandled.push(String(e.reason));
+        window.addEventListener('unhandledrejection',rejected);
+        try{
+            for(const at of [1,72,129]){
+                const key='test-rollback-'+at;
+                const photos=Array.from({length:150},(_,i)=>({id:key+'-'+i,project:key,rating:2}));
+                let count=0,caught=false,ended=false;
+                proto.put=function(...args){
+                    const request=put.apply(this,args);
+                    if(this.name==='photos'&&++count===at){
+                        this.transaction.addEventListener('abort',()=>ended=true,{once:true});
+                        this.transaction.abort();
+                    }
+                    return request;
+                };
+                try{await af.db.write({preferences:[{id:key}],photos});}
+                catch(e){caught=e.name==='Error'&&e.message.includes('Запись каталога прервана');}
+                finally{proto.put=put;}
+                const clean=!(await af.db.get('preferences',key))&&!(await af.db.list(key)).length&&
+                  !(await af.db.related('photoData',key,true)).length;
+                // Chromium runs a microtask checkpoint between listeners.
+                // Observe both the rejection and the abort event after the
+                // read transaction, independently of their callback order.
+                log.push([count,caught,ended,clean]);
+            }
+            await new Promise(r=>setTimeout(r,30));
+            return [log,unhandled];
+        }finally{
+            proto.put=put;
+            window.removeEventListener('unhandledrejection',rejected);
+        }
+    }""")
+    assert attempt==[[[i,True,True,True] for i in (1,72,129)],[]],attempt
+    print('PASS interrupted IDB writes in batches 1–3, no partial rows or unhandled rejections')
+
+
 def recover(p,root):
     attach(p)
+    abort_transactions(p)
     path=root/'recover.dng'
     dng(path,np.tile(np.arange(3000,dtype=np.uint16)*21,(2000,1)))
     p.evaluate("()=>af.createProject('Восстановление')")

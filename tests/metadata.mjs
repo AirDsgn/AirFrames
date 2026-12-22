@@ -109,4 +109,49 @@ if(process.argv.includes('--large')){
     console.log({count,sortedMs:Math.round(sorted-start),groupedMs:Math.round(performance.now()-sorted),suggestions:result.size});
     assert.equal(result.size,count/5);
   }
+  // A continuous walk spanning midnight, two independently imported cards,
+  // different offsets (including a half hour) and a one-minute GPS outage.
+  const count=50000,base=Date.parse('2026-12-19T14:00:00Z'),points=[],cards=[[],[]];
+  const startGap=21000,endGap=21064;
+  for(let i=0;i<=count;i+=4){
+    if(i>startGap&&i<endGap)continue;
+    points.push({ms:base+i*1000,latitude:5+i*.000009,longitude:1});
+  }
+  for(let i=0;i<count;i++){
+    const zoom=i%4!==0,zone=zoom?330:180;
+    const wall=new Date(base+(i+zone*60+(zoom?37:0))*1000).toISOString().slice(0,19);
+    cards[Number(zoom)].push(photo(i,zoom?t:w,readClock(wall,'250',zoom?'+05:30':'+03:00')));
+  }
+  const input=cards[1].concat(cards[0]),start=performance.now();
+  const track=buildTrackIndex([{id:'walk',segments:[points]}]);
+  assert.equal(track.length,2);
+  const ordered=sortPhotos(input,project);
+  let matches=0;
+  for(let i=0;i<count;i++){
+    const p=ordered[i];
+    assert.equal(p.id,String(i));
+    const ms=capture(p,project).utcMs;
+    assert.equal(ms,base+i*1000+250);
+    const pos=matchTrack(track,ms);
+    if(i>=startGap&&i<endGap)assert.equal(pos,null);
+    else{
+      matches++;
+      assert.ok(pos.estimated);
+      near(pos.latitude,5+(i+.25)*.000009,1e-9);
+    }
+  }
+  const links=suggestGroups(ordered,project,track,opts);
+  assert.equal(links.size,37500);
+  for(const [id,link] of links){
+    assert.equal(Number(link.referencePhotoId)%4,0);
+    assert.equal(link.status,'suggested');
+    // Just before the outage only the previous overview has evidence
+    // along the route. At the end there is no following overview at all.
+    if(+id===startGap-1||+id===count-1){
+      assert.equal(+link.referencePhotoId,+id-3);
+      assert.equal(link.seconds,3);
+      assert.ok(link.routeM<3.1);
+    }else assert.ok(link.seconds<=2);
+  }
+  console.log({walkMs:Math.round(performance.now()-start),matches,missing:count-matches,suggested:links.size});
 }
