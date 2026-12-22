@@ -37,7 +37,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os:
+          - windows-latest
+          # Also exercise macOS 15 in previews. Tagged builds stay on macos-latest.
+          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'macos-15' || 'macos-latest' }}"
+          - ubuntu-latest
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -122,7 +126,7 @@ jobs:
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"
             python tests/import_safety.py "$out/safety" "${args[@]}"
-            python tests/linked_scale.py "$out/linked" --count 32 "${args[@]}"
+            python tests/batch_exif.py "$out/linked" --count 32 "${args[@]}"
             python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,3d/{series,art,metas,offline}}.zip
           done
           node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"

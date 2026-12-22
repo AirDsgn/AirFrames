@@ -6,6 +6,26 @@ from PIL import Image
 from bridgeqa import editor,portable
 from field_workflow import load,fixtures,click,ready
 
+def jpeg_scan(data):
+    """Bytes after the first SOS marker. A TIFF or ICC field can itself contain FF DA."""
+    assert data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+    pos = 2
+    while pos < len(data):
+        assert data[pos] == 0xff, 'Expected a JPEG marker'
+        while pos < len(data) and data[pos] == 0xff:
+            pos += 1
+        assert pos < len(data)
+        marker = data[pos]
+        pos += 1
+        if marker == 0xda:
+            return data[pos:]
+        if marker == 1 or 0xd0 <= marker <= 0xd7:
+            continue
+        size = int.from_bytes(data[pos:pos+2], 'big')
+        assert size >= 2 and pos + size <= len(data)
+        pos += size
+    raise AssertionError('Missing JPEG SOS marker')
+
 def tags(path,validate=True):
     command=['exiftool','-j','-n','-a','-G1']
     if validate:command+=['-validate','-warning','-all']
@@ -84,10 +104,10 @@ def check(p,root,out):
         b=tags(bare,False)
         assert not any(k.startswith(('GPS:','ExifIFD:')) or k in ['IFD0:Make','IFD0:Model'] for k in b)
         if fmt=='jpeg':
-            def scan(f):return f.read_bytes().split(b'\xff\xda',1)[1]
-            assert scan(bare)==scan(target)
+            assert jpeg_scan(bare.read_bytes())==jpeg_scan(target.read_bytes())
         with Image.open(target) as a,Image.open(bare) as b:
             assert a.size==b.size==(480,320) and a.tobytes()==b.tobytes()
+            assert a.info.get('icc_profile') == b.info.get('icc_profile')
             if fmt=='tiff':
                 assert a.tag_v2[258]==(16,16,16) and a.info['icc_profile']==b.info['icc_profile']
                 import tifffile

@@ -25,7 +25,7 @@ python3 tests/volumes.py
 python3 tests/monochrome.py "$out/mono"
 node tests/mono_plane.mjs "$out/mono"
 python3 tests/import_safety.py "$out/ingest"
-python3 tests/linked_scale.py "$out/linked" --count 32
+python3 tests/batch_exif.py "$out/linked" --count 64
 python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,package/{art,series,metas,offline}}.zip
 ```
 
@@ -33,6 +33,7 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},priv
 | --- | --- |
 | `volumes.py` | Независимое чтение четырёх ZIP с лимитом 28 МиБ. Проверяем точную границу, SHA-256 после сборки 64 МиБ, ошибку при порче и пропуске части, сохранность существующего файла. Нужны 300 МиБ временного пространства. |
 | `metadata_privacy.py` | Первое сохранение JPEG без изменения настроек, разрешение GPS в одном проекте, отдельный режим для веба, переключение проектов и две перезагрузки. Публичные JPEG и JSON сохраняют время и камеру. |
+| `batch_exif.py` | Включает `linked_scale.py` и два полных экспорта небольшой серии. Сравнивает время каждой экспозиции, камеру, фокусное, ISO, GPS, порядок и постоянные ID в архивном и публичном вариантах. ExifTool читает все JPEG. Для каждого ID отдельно сверяется SHA-256 сжатых данных после маркера SOS. Для проверки только индекса на больших объёмах используйте `linked_scale.py`. |
 | `metadata.mjs` | Углы для 18,3 мм и 77 мм, восемь ориентаций, кроп, часы, UTC, доли секунды, пропуски, скачки GPS, группировка и локальная проверка превью |
 | `field_math.py` | Python datetime и NumPy независимо проверяют 6 000 отметок с десятыми и меньшими долями секунды и 1 280 матриц. С учётом полей JSON восстанавливаются оптическая ось и углы по лучам. Тест проверяет согласованность геометрии, точность физической калибровки измеряется отдельно. |
 | `metadata_inputs.py` | JPEG, PNG, TIFF, WebP, повреждённые и синтетические заголовки PEF, ORF, RW2, RAF и CR3. Это проверка чтения тегов. Полный RAW-кодек проверяется отдельно. |
