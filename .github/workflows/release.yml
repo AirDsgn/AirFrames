@@ -3,37 +3,51 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+    branches: [main, feature/photo-metadata-gpx-3d]
   workflow_dispatch:
     inputs:
       tag:
         description: "Новый тег релиза для выбранного коммита main"
         required: true
-        default: "v1.1.3"
+        default: "v1.2.0"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
-  cancel-in-progress: false
+  # A Windows-only UI check can run while a full preview waits for macOS.
+  group: >-
+    release-${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' &&
+    (contains(github.event.head_commit.message, '[desktop-check]') && 'preview-webview' || 'preview-metadata') ||
+    github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
+  # A queued preview of an older revision must not block its own fix.
+  # Release tags and main builds keep their original serialized behavior.
+  cancel-in-progress: ${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[build]') }}
 
 jobs:
   build:
-    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
-    name: Web / Localhost · ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    if: >-
+      github.ref_type == 'tag' ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
+      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
+    name: Web / Localhost · ${{ matrix.os == 'darwin-cross' && 'macOS Universal (Linux)' || matrix.os }}
+    runs-on: ${{ matrix.os == 'darwin-cross' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os:
+          - windows-latest
+          # Opt-in for this preview only when hosted Macs are unavailable.
+          # Tags, main, manual runs and normal previews require a native Mac.
+          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
+          - ubuntu-latest
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -46,7 +60,16 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Build and verify both macOS slices on Linux for a preview
+        if: matrix.os == 'darwin-cross'
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --no-self-update
+          cargo +1.85.1 install --locked --no-default-features --version '=0.29.0' apple-codesign
+          python tools/build.py --os darwin --release
       - name: Test host and package native applications
+        if: matrix.os != 'darwin-cross'
         run: python tools/build.py --release
       - name: Verify Go modules
         working-directory: build/runtime
@@ -57,28 +80,84 @@ jobs:
           python -m pip install --disable-pip-version-check pefile==2024.8.26
           python tests/verify_pe.py dist
       - name: Launch the shipped editor in Chromium
+        if: matrix.os != 'darwin-cross'
         run: |
           python -m pip install --disable-pip-version-check "playwright==1.62.0"
           python -m playwright install chromium --only-shell
           python tests/smoke.py
+      - name: Check mixed cameras, local tracks and metadata in the bundled browser edition
+        if: matrix.os != 'darwin-cross'
+        run: |
+          python -m pip install --disable-pip-version-check "pillow>=11,<14"
+          node tests/metadata.mjs --large
+          python tests/metadata_inputs.py build/checks/headers
+          python tests/field_workflow.py build/checks/field
+          python tests/local_gpx.py build/checks/tracks
+      - name: Verify downloaded JPEGs and native Windows and macOS photo properties
+        if: matrix.os != 'darwin-cross'
+        run: python tests/photo_properties.py build/checks/photographs
       - name: Rebuild and verify the single-file editor
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         working-directory: standalone
         run: |
           npm ci --no-fund --no-audit
           python build.py --output ../dist/release/AirFrames.html
           python verify.py ../dist/release/AirFrames.html
       - name: Exercise rename, history and downloads on the packaged editors
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          python -m pip install --disable-pip-version-check "pillow>=11,<14"
           python tests/rename.py
           python tests/about.py
           python tests/about.py --html dist/release/AirFrames.html
           python tools/build.py --os linux --desktop --check
           python tests/rename.py --desktop
           python tests/about.py --desktop
-      - uses: actions/upload-artifact@v4
+      - name: Get the previous standalone catalog implementation for the preview migration check
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/feature/photo-metadata-gpx-3d'
+        uses: actions/checkout@v6
+        with:
+          ref: 35abf597ba252eec8aebec18caa4ede73ee02ef8
+          path: build/baseline
+          persist-credentials: false
+      - name: Read exported EXIF independently and validate the reconstruction packages
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy tifffile imagecodecs jsonschema
+          python tests/field_math.py
+          npm install --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/reader" exiftool-vendored.pl@13.69.0
+          export PATH="$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin:$PATH"
+          chmod +x "$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin/exiftool"
+          exiftool -ver
+          for edition in web desktop html; do
+            out="$RUNNER_TEMP/checks/$edition"
+            args=()
+            if [[ $edition == desktop ]]; then args=(--native); fi
+            if [[ $edition == html ]]; then args=(--html dist/release/AirFrames.html); fi
+            if [[ $edition != web ]]; then python tests/field_workflow.py "$out/field" "${args[@]}"; fi
+            python tests/metadata_export.py "$out/exif" "${args[@]}"
+            python tests/camera_level.py "$out/level" "${args[@]}"
+            python tests/metadata_privacy.py "$out/privacy" "${args[@]}"
+            python tests/reconstruction.py "$out/3d" "${args[@]}"
+            python tests/monochrome.py "$out/mono" "${args[@]}"
+            python tests/catalog_only.py "$out/catalog-only" "${args[@]}"
+            python tests/overview.py "${args[@]}"
+            python tests/linked_resume.py "$out/resume" "${args[@]}"
+            python tests/restore_parts.py "$out/reassembly" "${args[@]}"
+            python tests/import_safety.py "$out/safety" "${args[@]}"
+            python tests/batch_exif.py "$out/linked" --count 32 "${args[@]}"
+            python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,3d/{series,art,metas,offline}}.zip
+          done
+          node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"
+          python tests/volumes.py
+          previous=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/photo-metadata-gpx-3d ]]; then
+            python build/baseline/standalone/build.py --esbuild "$GITHUB_WORKSPACE/standalone/node_modules/.bin/esbuild" --output "$RUNNER_TEMP/previous.html"
+            previous=(--previous "$RUNNER_TEMP/previous.html")
+          fi
+          python tests/portable_field.py dist/release/AirFrames.html "$RUNNER_TEMP/checks/file" "${previous[@]}"
+      - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.os }}
           path: dist/release/*
@@ -87,7 +166,11 @@ jobs:
           retention-days: 7
 
   build-desktop:
-    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    if: >-
+      github.ref_type == 'tag' ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
+      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' ||
+        contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[desktop-check]')))
     name: Desktop · Windows x64 + ARM64
     runs-on: windows-latest
     timeout-minutes: 30
@@ -95,7 +178,7 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -116,20 +199,7 @@ jobs:
           python tests/verify_pe.py dist --desktop
       - name: Check WebView2 Runtime
         shell: pwsh
-        run: |
-          $runtime = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
-          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
-            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
-            $sig = Get-AuthenticodeSignature $setup
-            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-              throw "Could not authenticate WebView2 installer"
-            }
-            $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
-            if ($install.ExitCode -ne 0 -and !(Test-Path "$runtime\*\msedgewebview2.exe")) {
-              throw "WebView2 install failed"
-            }
-          }
+        run: ./tests/ensure_webview.ps1
       - name: Test a native WebView2 window and the bundled FFmpeg
         shell: python
         run: |
@@ -138,13 +208,93 @@ jobs:
           exe = Path("dist/desktop-windows-amd64/AirFrames.exe").resolve()
           for command in ["--window-check", "--benchmark"]:
               subprocess.run([exe, command], check=True, timeout=120)
-      - uses: actions/upload-artifact@v4
+      - name: Check the field UI, corrected time, private and public exports in the actual WebView2 window
+        timeout-minutes: 8
+        run: |
+          python -m pip install --disable-pip-version-check "playwright==1.62.0" "pillow>=11,<14"
+          python tests/webview_field.py dist/desktop-windows-amd64/AirFrames.exe build/checks/webview
+      - name: Keep the WebView2 screenshots of the synthetic test project
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: check-webview-field
+          path: build/checks/webview/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
         with:
           name: release-desktop
           path: dist/release/*-Windows-Desktop*.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  verify-arm64:
+    # Run the exact archives produced by the x64 build jobs on ARM machines.
+    # The optional check has no release permissions and never publishes.
+    if: github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[arm-check]')
+    needs: [build, build-desktop]
+    name: Run packaged ARM64 apps · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            artifact: release-windows-latest
+          - os: ubuntu-24.04-arm
+            artifact: release-ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: packages
+      - name: Run Linux Web / Localhost on ARM64
+        if: runner.os == 'Linux'
+        working-directory: packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sha256sum AirFrames-Linux-ARM64.tar.gz
+          tar -xzf AirFrames-Linux-ARM64.tar.gz
+          ./AirFrames/AirFrames --check
+      - uses: actions/download-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: release-desktop
+          path: packages
+      - name: Run Windows Web, WebView2 EXIF and FFmpeg on ARM64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
+            throw 'Expected an ARM64 operating system.'
+          }
+          ./tests/ensure_webview.ps1
+          foreach ($zip in 'AirFrames-Windows-ARM64.zip', 'AirFrames-Windows-Desktop-ARM64.zip') {
+            $file = Join-Path 'packages' $zip
+            Write-Host "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()) $zip"
+            Expand-Archive -LiteralPath $file -DestinationPath packages
+          }
+          function Invoke-AirFramesCheck([string]$app, [string]$argument) {
+            $exe = (Resolve-Path (Join-Path 'packages' "$app/AirFrames.exe")).Path
+            $p = [System.Diagnostics.Process]::Start($exe, $argument)
+            if (!$p.WaitForExit(180000)) {
+              $p.Kill()
+              throw "$app $argument timed out."
+            }
+            if ($p.ExitCode -ne 0) { throw "$app $argument exited with $($p.ExitCode)." }
+            $p.Dispose()
+            Write-Host "PASS $app $argument on ARM64"
+          }
+          Invoke-AirFramesCheck 'AirFrames' '--check'
+          Invoke-AirFramesCheck 'AirFrames Desktop' '--window-check'
+          Invoke-AirFramesCheck 'AirFrames Desktop' '--benchmark'
 
   publish:
     needs: [build, build-desktop]
@@ -154,9 +304,9 @@ jobs:
       contents: write
     if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
     env:
-      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -170,7 +320,7 @@ jobs:
             [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$(git rev-parse HEAD)" ]] ||
               { echo "This tag belongs to another commit. Choose a new tag."; exit 1; }
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: packages
@@ -193,11 +343,13 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            **AirFrames 1.1.3** · Выберите архив для своей системы и распакуйте его полностью.
+            **AirFrames 1.2.0** · Выберите архив для своей системы и распакуйте его полностью.
             **Windows Desktop** откроется в отдельном окне WebView2. Распакуйте приложение вместе с ffmpeg.exe.
             **Web / Localhost** работает в вашем браузере. Windows и Linux доступны для x64 и ARM64. macOS поставляется одним приложением для Intel и Apple Silicon.
             Для запуска в браузере без локального сервера скачайте AirFrames.html.
             Двойной щелчок по подписи или F2 меняет имя кадра для экспорта. Серия фотографий экспортируется в MP4.
+            EXIF записывается в JPEG, WebP, PNG и TIFF. GPS добавляется по вашему выбору.
+            [Синхронизация камер, GPX и пакеты для 3D](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/docs/FIELD_GUIDE.md)
             [Инструкция по запуску](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/QUICKSTART.md)
           files: |
             packages/AirFrames-Windows-Desktop.zip

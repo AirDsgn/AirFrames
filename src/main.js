@@ -2,7 +2,8 @@ import {Catalog,SaveQueue,newProject,cleanPhoto} from './core/storage.js';
 import {accepts,pickFolder,dropFiles,isImage} from './core/files.js';
 import {defaults} from './core/settings.js';
 import {proxyBound} from './engine/proxies.js';
-import {preview,indexing,photoInput,parallelism,WorkerPool} from './core/pool.js';
+import {needsMonoPreview} from './metadata/read.js';
+import {preview,indexing,photoInput,parallelism} from './core/pool.js';
 import {builtinPresets,parseXMP} from './xmp/presets.js';
 import {$,$$,icon,button,brand,escape,separator,plural,modal,dialogOpen,closeDialog,popup,closePopup,confirmAction,
   notify,explain,report,paint,item,run} from './ui/common.js';
@@ -13,6 +14,10 @@ import {Detail,stars} from './ui/detail.js';
 import {Inspector} from './ui/inspector.js';
 import {Denoise} from './ui/denoise.js';
 import {Exporter} from './ui/export.js';
+import {Survey} from './ui/survey.js';
+import {LinkedFolders} from './ui/linked.js';
+import {attachSources} from './core/references.js';
+import {ingest,recoverImports} from './ui/ingest.js';
 import {settingsDialog} from './ui/copy.js';
 import {help,preferences} from './ui/preferences.js';
 import {cloud} from './ui/cloud.js';
@@ -28,6 +33,8 @@ class AirFrames {
     this.imports=new Map();this.dirtyThumbs=new Set();this.pendingThumbs=new Map();this.thumbTimers=new Map();
     this.renderId=0;this.viewEpoch=0;this.errorLog=[];
     this.db=new Catalog();
+    this.db.onblocked=()=>notify('Закройте другие вкладки AirFrames для обновления каталога.','info',14000);
+    this.survey=new Survey(this);this.linked=new LinkedFolders(this);
     this.saves=new SaveQueue(this.db,(state,message)=>this.saveState(state,message));
     this.home=new Home(this);this.board=new Board(this);this.detail=new Detail(this);this.rail=new ProjectRail(this);
     this.inspector=new Inspector(this);this.denoise=new Denoise(this);this.exporter=new Exporter(this);
@@ -35,7 +42,7 @@ class AirFrames {
   get page(){return this.app.dataset.page;}
   byId(id){return this.index.get(id);}
   get active(){return this.byId(this.activeId);}
-  get selected(){return this.photos.filter(p=>this.selection.has(p.id)&&!p.pending);}
+  get selected(){return this.survey.ordered().filter(p=>this.selection.has(p.id)&&!p.pending);}
   exportable(){return this.selection.size?this.selected:this.board.list().filter(p=>!p.pending);}
   async start() {
     if(!window.isSecureContext||!navigator.storage?.getDirectory)
@@ -43,7 +50,7 @@ class AirFrames {
     const [db,builtins]=await Promise.all([this.db.open(),builtinPresets()]);
     const [projects,stored,models,user]=await Promise.all([db.all('projects'),db.all('presets'),db.all('models'),db.get('preferences','user')]);
     this.projects=projects;this.presets=[...builtins,...stored];this.models=models;this.prefs={...prefs,...user};
-    this.events();this.home.show();this.app.dataset.ready='true';
+    this.events();this.home.show();
     const desktopURL = new URL(location.href);
     const previousPort = desktopURL.searchParams.get('previousPort');
     if(location.hostname==='localhost' && /^[0-9]{1,5}$/.test(previousPort||'')){
@@ -57,6 +64,9 @@ class AirFrames {
       const project=this.projects.find(p=>p.id===id);
       if(project) await this.openProject(project);
     }
+    // A deep link may first have to reconcile the import journal with
+    // OPFS. Don't announce readiness while that project is still opening.
+    this.app.dataset.ready='true';
   }
   cleanupNotice(count) {
     if(count)notify('Локальные копии ожидают очистки · '+plural(count)+'. Повторим при следующем запуске.','error',6400);
@@ -81,7 +91,7 @@ class AirFrames {
   }
   storePhotos(list) {
     const ready=list.filter(p=>p&&!p.pending&&!this.removing?.has(p.id));
-    if(ready.length)this.saves.put('photos',...ready.map(cleanPhoto));
+    if(ready.length)this.saves.putList('photos',ready.map(cleanPhoto));
   }
   projectStats(){
     const valid=this.photos.filter(p=>!p.pending);
@@ -94,13 +104,35 @@ class AirFrames {
     this.projects.unshift(project);
     await this.openProject(project);
   }
+  canDevelop(){
+    // Standalone may retry the same GPU engine in a document context.
+    // Only a capability failure, after that retry, enables catalog mode.
+    return this.graphics??=preview.run('graphics',{}).catch(error=>{
+      if(error.name==='WebGLUnavailable')return false;
+      this.graphics=null;
+      throw error;
+    });
+  }
   async openProject(project) {
     if(!project)return;
     this.home.stopCover(project.id);
     await this.saves.flush();
     this.home.urls.clear();
-    const [photos,history]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id)]);
+    const [photos,history,routes,folders,pending,graphics]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
+      this.db.related('routes',project.id),this.db.related('folders',project.id),this.db.related('ingest',project.id),this.canDevelop()]);
+    this.catalogOnly=!graphics;
+    this.app.classList.toggle('catalog-only',this.catalogOnly);
+    if(!graphics)notify('Режим каталога · WebGL 2 недоступен. Можно работать с EXIF, треками и JSON.','info',9000);
     this.project=project;
+    attachSources(photos,folders);
+    this.survey.enter(routes,folders);
+    project.count=photos.length;
+    for(const p of photos)if(needsMonoPreview(p.meta)){
+      // Pre-1.2 single-plane previews could be almost black. Never use
+      // this cache for rendering, even while the new thumbnail is queued.
+      p.meta={...p.meta,proxy:null,rebuildMono:true};
+      p.thumbRevision=-1;
+    }
     this.photos=photos.sort((a,b)=>a.order-b.order);
     this.index=new Map(this.photos.map(p=>[p.id,p]));
     this.history=history||{id:project.id,past:[],future:[]};
@@ -109,6 +141,9 @@ class AirFrames {
     for(const p of photos)if(p.thumbRevision!==p.revision) this.dirtyThumbs.add(p.id);
     this.runThumbnails();
     window.history.replaceState(null,'','#project/'+project.id);
+    if(pending.length)await recoverImports(this,pending);
+    if(folders.some(f=>f.pending?.length))notify('Импорт папки не завершён. Откройте меню проекта → Доступ к оригиналам → Продолжить.','info',8500);
+    run(()=>this.survey.refresh(photos,true));
   }
   async goHome(){
     if(this.imports.size) return notify('Импорт продолжается. Его можно остановить внизу полотна.');
@@ -123,7 +158,8 @@ class AirFrames {
     this.clearThumbJobs();
     this.selection.clear();this.activeId=null;this.project=null;
     this.detail.close();this.board.reset();this.rail.reset();this.inspector.hide();
-    this.index.clear();this.photos=[];
+    this.index.clear();this.photos=[];this.db.thumbnails.clear();
+    this.survey.reset();
     this.home.show('projects');this.rail.layout();
     window.history.replaceState(null,'',location.pathname+location.search);
     preview.run('release',{}).catch(report);
@@ -147,7 +183,8 @@ class AirFrames {
       '<span class="grow"></span><div class="row history">'+button('undo','undo-2','Отменить · Ctrl Z')+button('redo','redo-2','Повторить · Ctrl Shift Z')+'</div>'+
       '<div class="row transfer">'+separator+button('copy','copy','Копировать настройки · Ctrl C')+button('paste','clipboard-paste','Применить настройки · Ctrl V')+'</div>'+
       '<div class="row top-actions">'+button('import-menu','image-plus','Добавить','quiet import-menu','data-hint="Добавить фото или папку"')+
-      button('full-export','download','Экспорт','secondary','id="fullExport" data-hint="Полный экспорт · Ctrl E"',16)+
+      (this.catalogOnly?button('full-export','download','Экспорт JSON','primary','id="fullExport" data-hint="Экспорт метаданных · Ctrl E"',16):
+        button('full-export','download','Экспорт','secondary','id="fullExport" data-hint="Полный экспорт · Ctrl E"',16))+
       button('web-export','zap','Быстрый экспорт для веба','primary','id="quickExport"',16)+'</div>'+
       button('toggle-inspector','panel-right','Показать инспектор','iconbtn','id="showInspector" hidden');
     this.saveState(this.status);this.headerState();
@@ -155,7 +192,14 @@ class AirFrames {
   }
   headerState(){
     if(!this.project||!$('#quickExport'))return;
-    const n=this.exportable().length;
+    // The button only needs a count. Do not build and re-sort a whole
+    // sequence of timestamps every time an import reports progress.
+    let n=0;
+    if(this.selection.size){
+      for(const id of this.selection){
+        const p=this.byId(id);if(p&&!p.pending)n++;
+      }
+    }else for(const p of this.photos)if(!p.pending&&this.board.matches(p))n++;
     const setEnabled=(key,value)=>{for(const btn of $$('[data-action="'+key+'"]',$('#app')))btn.disabled=!value;};
     const history=this.inspector.cropDraft||this.history;
     setEnabled('undo',history.past.length);setEnabled('redo',history.future.length);
@@ -168,6 +212,7 @@ class AirFrames {
     const photo=this.byId(id);
     if(!photo)return;
     if(photo.pending)return this.prioritize(id,true);
+    if(this.catalogOnly){if(id!==this.activeId)this.select([id],id);return this.survey.info(photo);}
     if(id!==this.activeId)this.inspector.finishCrop();
     this.pendingFocus=null;
     this.commit();this.invalidate();
@@ -232,7 +277,7 @@ class AirFrames {
     clearTimeout(this.busyTimer);$('#busyView').hidden=true;
   }
   render(fast=false) {
-    if(!this.active||!this.project) return;
+    if(!this.active||!this.project||this.catalogOnly) return;
     this.fast=fast;
     this.renderId++;
     if(this.scheduled)return;
@@ -271,6 +316,17 @@ class AirFrames {
         }
       },360);
       preview.run('render',payload,{key:'view',priority:6,oninfo:info=>{
+        if(info.phase==='camera'&&p.meta.previewOnly&&this.byId(p.id)===p){
+          const before=p.meta;
+          p.meta=info.meta;
+          if(p.state.Temperature===before.kelvin)p.state={...p.state,Temperature:p.meta.kelvin};
+          this.survey.invalidate();this.board.update(p);
+          this.queueThumb(p);this.storePhotos([p]);
+          if(p===this.active){
+            if(!this.inspector.cropDraft)this.inspector.show(false);
+            if(detail&&(before.width!==p.meta.width||before.height!==p.meta.height))this.detail.layout();
+          }
+        }
         if(info.phase==='inference'&&revision===this.renderId){
           busy.hidden=false;busy.innerHTML=icon('loader-circle',16,'spinner')+'Тайл '+info.index+' из '+info.total;
         }
@@ -362,6 +418,7 @@ class AirFrames {
     this.syncActive(rows);
   }
   syncActive(rows=null) {
+    if(rows?.some(r=>Object.hasOwn(r.after,'name')))this.survey.invalidate();
     this.board.tools();
     if(rows?.some(r=>Object.hasOwn(r.after,'name'))){
       this.rail.list();
@@ -377,6 +434,8 @@ class AirFrames {
       return;
     }
     if(!this.active)return;
+    if(this.catalogOnly&&rows?.some(r=>r.id===this.activeId&&r.after.association!==undefined)&&!this.inspector.root.hidden)
+      this.inspector.show();
     if(rows&&!rows.some(r=>r.id===this.activeId&&r.after.state)){
       if(this.page==='detail'){this.detail.tools();this.detail.film();}
       return;
@@ -392,6 +451,11 @@ class AirFrames {
     const cmd=(redo?this.history.future:this.history.past).pop();
     if(!cmd)return;
     (redo?this.history.past:this.history.future).push(cmd);
+    if(cmd.survey){
+      this.saves.put('history',this.history);
+      this.survey.apply(redo?cmd.survey.after:cmd.survey.before);
+      return;
+    }
     for(const r of cmd.rows) {
       const p=this.byId(r.id);if(!p)continue;
       Object.assign(p,structuredClone(redo?r.after:r.before));
@@ -414,9 +478,13 @@ class AirFrames {
     },450));
   }
   runThumbnails() {
-    if(!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size) return;
-    const queued=[...this.dirtyThumbs].sort((a,b)=>Number(this.board.visible.has(b))-Number(this.board.visible.has(a)));
-    for(const id of queued){
+    if(this.catalogOnly||!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size||this.pendingThumbs.size>=parallelism) return;
+    const that=this;
+    function* queue(){
+      for(const id of that.board.visible)if(that.dirtyThumbs.has(id))yield id;
+      yield* that.dirtyThumbs;
+    }
+    for(const id of queue()){
       if(this.pendingThumbs.size>=parallelism)break;
       const p=this.byId(id);
       if(!p||p.pending||this.removing?.has(id)||this.pendingThumbs.has(id)||this.thumbTimers.has(id))continue;
@@ -424,9 +492,17 @@ class AirFrames {
       this.pendingThumbs.set(id,p);
       const selected=p===this.active&&this.activeInView;
       const job=selected?preview:indexing;
-      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb})=>{
+      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb,tile,calibration})=>{
         if(this.byId(id)!==p||p.revision!==revision||this.removing?.has(id))return;
-        p.thumb=thumb;p.thumbRevision=revision;
+        if(calibration){
+          const {rebuildMono,...rest}=p.meta;
+          p.meta={...rest,...calibration};
+          if(calibration.rawChannels===1){
+            p.meta.monochrome=true;
+            p.meta.sources={...p.meta.sources,monochrome:'libraw'};
+          }
+        }
+        p.thumb=thumb;p.tile=tile;p.thumbRevision=revision;
         this.dirtyThumbs.delete(id);
         this.board.update(p);this.storePhotos([p]);
         if(p===this.photos[0]) this.projectStats();
@@ -465,9 +541,13 @@ class AirFrames {
         const history={id:this.history.id};
         for(const key of ['past','future']){
           history[key]=this.history[key].map(cmd=>({...cmd,
-            rows:cmd.rows.filter(row=>!ids.has(row.id))})).filter(cmd=>cmd.rows.length);
+            rows:cmd.rows.filter(row=>!ids.has(row.id)&&!ids.has(row.before.association?.referencePhotoId)&&
+              !ids.has(row.after.association?.referencePhotoId))})).filter(cmd=>cmd.rows.length||cmd.survey);
         }
-        await this.db.removeRecords(keys,{projects:[project],history:[history]});
+        const unlinked=ready.filter(p=>ids.has(p.association?.referencePhotoId));
+        await this.db.removeRecords(keys,{projects:[project],history:[history],photos:unlinked.map(p=>({...cleanPhoto(p),association:null}))});
+        for(const p of unlinked)p.association=null;
+        this.survey.invalidate();
         committed=true;
         this.inspector.finishCrop(false);
         if(this.page==='detail')this.exitDetail();
@@ -479,6 +559,7 @@ class AirFrames {
           clearTimeout(this.thumbTimers.get(id));this.thumbTimers.delete(id);
           indexing.cancelPending('thumb-'+id);preview.cancelPending('thumb-'+id);
         }
+        this.board.window.invalidate(true);
         this.board.tools();this.board.fit(false);this.headerState();
       } finally {
         this.removing=null;
@@ -520,127 +601,38 @@ class AirFrames {
       return;
     }
   }
-  async addFiles(files,folderName) {
+  async scanInputs(read){
+    const project=this.project;
+    const job={id:crypto.randomUUID(),title:'Чтение папки',total:0};
+    let last=-1;
+    job.check=count=>{
+      if(job.cancelled||project!==this.project)throw new DOMException('Остановлено','AbortError');
+      if(count===last||count%50!==0)return;
+      last=count;job.note='Найдено файлов · '+count;
+      this.imports.set(job.id,job);this.showJobs();
+    };
+    let result;
+    try{
+      // Capture dropped handles synchronously during the drop event.
+      result=await read(job);
+      job.check(result.files.length);
+    }catch(e){
+      if(e.name==='AbortError')return;
+      if(read===pickFolder&&['NotAllowedError','SecurityError'].includes(e.name))return $('#directory').click();
+      throw e;
+    }finally{this.imports.delete(job.id);this.showJobs();}
+    return this.addFiles(result.files,result.name);
+  }
+  async addFiles(files,folderName,options={}) {
     const xmp=files.filter(file=>/\.xmp$/i.test(file.name));
     if(xmp.length) await this.importXmp(xmp);
     const images=files.filter(isImage);
-    if(!images.length) {if(!xmp.length)notify('В этой папке нет поддерживаемых фотографий');return;}
+    const tracks=files.filter(file=>/\.gpx$/i.test(file.name));
+    if(!images.length&&!tracks.length){if(!xmp.length)notify('В этой папке нет поддерживаемых фотографий');return;}
     if(!this.project) await this.createProject(folderName||'Серия '+(this.projects.length+1));
-    if(this.page==='detail') this.exitDetail();
-    this.board.clearFilter();
-    this.select([]);
-    const project=this.project,id=crypto.randomUUID(),order=this.photos.reduce((n,p)=>Math.max(n,p.order+1),0);
-    const added=images.map((file,i)=>({
-      id:crypto.randomUUID(),project:project.id,name:file.name,order:order+i,pending:true,revision:0,
-      x:0,y:0,thumbRevision:0,rating:0,flag:0,collections:[],meta:null,state:defaults()
-    }));
-    const job={id,title:'Импорт',total:added.length,done:0,progress:0,cancelled:false,errors:[]};
-    this.imports.set(id,job);
-    const previous=this.photos.length?this.board.importBounds(this.photos):null;
-    for(const p of added){
-      this.index.set(p.id,p);this.photos.push(p);this.board.add(p);
-    }
-    const arrange=()=>{
-      if(!previous) this.board.align(false);
-      else {
-        const cols=Math.max(1,Math.ceil(Math.sqrt(added.length)));
-        for(let i=0;i<added.length;i++){
-          const p=added[i];if(!this.byId(p.id))continue;
-          p.x=previous.x+(i%cols)*397;p.y=previous.y+previous.h+28+Math.floor(i/cols)*331;
-          this.board.update(p);
-        }
-        this.board.fit(false);
-      }
-    };
-    arrange();this.board.tools();this.headerState();this.showJobs();this.saveState('writing');
-    const queue=added.map((_,i)=>i);
-    let cursor=0;
-    job.promote=id=>{
-      const i=added.findIndex(p=>p.id===id);
-      if(i<0)return false;
-      const at=queue.indexOf(i,cursor);
-      if(at>cursor)queue.splice(cursor,0,...queue.splice(at,1));
-      return true;
-    };
-    const drafts=new WorkerPool(1,'Миниатюры');
-    const previewCards=async()=>{
-      for(let i=0;i<added.length&&!job.cancelled;i++){
-        const p=added[i],file=images[i];
-        if(!p.pending||p.thumb||!this.byId(p.id)||/\.(tiff?|png)$/i.test(file.name))continue;
-        if(i<parallelism&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
-        // A missing embedded thumbnail leaves the full decoder in charge.
-        const draft=await drafts.run('contact',{file}).catch(()=>null);
-        if(!draft?.cover||job.cancelled||!p.pending||p.thumb||!this.byId(p.id))continue;
-        p.thumb=draft.cover;
-        p.draft={w:draft.w||3,h:draft.h||2,embedded:draft.embedded};
-        this.board.update(p);
-      }
-    };
-    const pendingCards=previewCards();
-    // Allow the first board frame to reach the compositor before full-size
-    // uploads start competing for the graphics queue. Hidden tabs can import.
-    if(added.length>parallelism&&!document.hidden) await new Promise(resolve=>{
-      const timer=setTimeout(resolve,60);
-      requestAnimationFrame(()=>{clearTimeout(timer);resolve();});
-    });
-    const process=async()=>{
-      while(cursor<added.length){
-        const i=queue[cursor++],p=added[i],file=images[i];
-        try {
-          if(job.cancelled) throw new DOMException('Остановлено','AbortError');
-          p.processing=true;this.board.update(p);
-          const write=this.db.store(p.id,file);
-          const task=indexing.run('index',{id:p.id,file,name:file.name,embeddedSize:p.draft?.embedded?p.thumb?.size:0},{priority:5,key:undefined,oninfo:info=>{
-            if(!this.byId(p.id))return;
-            if(info.cover){p.thumb=info.cover;this.board.update(p);}
-            if(info.phase==='rows'&&p.pending)this.board.progress(p.id,info.rows,info.height);
-          }});
-          // Both writes must finish before cleanup, including on quota/decoder errors.
-          const [original,indexed]=await Promise.allSettled([write,task]);
-          if(original.status==='rejected')throw original.reason;
-          if(indexed.status==='rejected')throw indexed.reason;
-          const result=indexed.value;
-          if(job.cancelled) throw new DOMException('Остановлено','AbortError');
-          delete p.draft;delete p.processing;
-          Object.assign(p,result,{pending:false});
-          this.board.update(p);
-          this.storePhotos([p]);
-          this.projectStats();
-          if(this.pendingFocus?.id===p.id){
-            const {detail}=this.pendingFocus;
-            this.select([p.id],p.id);
-            if(detail)this.openDetail(p.id);
-            else if(!this.board.visible.has(p.id))this.board.fit();
-          }
-        } catch(error) {
-          if(this.pendingFocus?.id===p.id)this.pendingFocus=null;
-          if(error.name!=='AbortError')job.errors.push(file.name+' · '+explain(error));
-          this.index.delete(p.id);this.photos=this.photos.filter(x=>x!==p);
-          this.board.remove(p.id);
-          await this.db.removePhotoFiles([p.id]).catch(()=>{});
-        } finally {
-          job.done++;job.progress=job.done/job.total;
-          this.showJobs();this.headerState();
-        }
-      }
-    };
-    await Promise.all(Array.from({length:Math.min(parallelism,added.length)},process));
-    drafts.close();
-    await pendingCards;
-    this.imports.delete(id);
-    if(this.page==='detail')this.detail.film();
-    if(project!==this.project)return;
-    // On a visible board the user may already be editing an indexed photo.
-    // The initial slots fit any orientation: do not move them on completion.
-    if(this.project.view.fit&&(!this.active||this.page==='detail'))arrange();
-    this.storePhotos(added.filter(p=>this.byId(p.id)));
-    this.board.tools();this.projectStats();this.headerState();this.showJobs();
-    this.runThumbnails();
-    await this.saves.flush();
-    if(job.errors.length){
-      this.errorLog.push(...job.errors);
-      modal({title:'Не удалось импортировать · '+job.errors.length,body:'<div class="modal-copy column">'+job.errors.map(e=>'<p>'+escape(e)+'</p>').join('')+'</div>',footer:button('close-dialog','','Закрыть','secondary')});
-    } else notify(job.cancelled?'Импорт остановлен':'Добавлено · '+plural(added.length),'success',2100);
+    if(tracks.length)await this.survey.importTracks(tracks,!images.length);
+    if(!images.length)return;
+    return ingest(this,images,folderName,options);
   }
   async importXmp(files) {
     let count=0;
@@ -660,12 +652,14 @@ class AirFrames {
       } catch(e) {failures.push(file.name+' · '+e.message);}
     }
     if(this.page==='home')this.home.show('styles');
-    else if(this.active) {this.inspector.thumbKey=null;this.inspector.changeMode('styles');}
+    else if(this.active&&!this.catalogOnly) {this.inspector.thumbKey=null;this.inspector.changeMode('styles');}
     if(failures.length)notify(failures.join(' · '),'error',6800);
     else notify(count?'Импортировано пресетов · '+count:'Эти пресеты уже в библиотеке','success');
   }
   showJobs() {
     const container=$('#jobs');
+    const parent=this.page==='home'?this.app:$('#stage');
+    if(container.parentNode!==parent)parent.append(container);
     const jobs=[...this.imports.values(),this.exporter.job].filter(Boolean);
     container.hidden=!jobs.length;
     this.app.classList.toggle('importing',this.imports.size>0);
@@ -682,9 +676,10 @@ class AirFrames {
         container.append(el);
       }
       old.delete(id);
-      const count=$('.completed',el),txt=job.done+' / '+job.total;
+      const count=$('.completed',el),txt=job.total?job.done+' / '+job.total:'';
       if(count.textContent!==txt)count.textContent=txt;
-      $('progress',el).value=job.progress;
+      if(job.total)$('progress',el).value=job.progress;
+      else $('progress',el).removeAttribute('value');
       const note=$('small',el);
       note.hidden=!job.note;
       if(note.textContent!==(job.note||''))note.textContent=job.note||'';
@@ -695,20 +690,21 @@ class AirFrames {
     switch(key){
       case 'add-files':return $('#files').click();
       case 'add-folder':
-        if(window.showDirectoryPicker) {
-          try {const {files,name}=await pickFolder();return this.addFiles(files,name);}
-          catch(error){if(error.name==='AbortError')return;}
-        }
+        if(window.showDirectoryPicker)return this.scanInputs(pickFolder);
         return $('#directory').click();
       case 'import-xmp':return $('#presetsInput').click();
       case 'settings':return preferences(this);
       case 'help':return help();
-      case 'stop-import':{const job=this.imports.get(target.dataset.import);if(job)job.cancelled=true;return;}
+      case 'stop-import':{const job=this.imports.get(target.dataset.import);if(job){job.cancelled=true;job.cancel?.();}return;}
       case 'stop-export':return this.exporter.cancel();
     }
     if(this.page==='home')return this.home.action(key,target);
+    if(key==='linked-folder')return this.linked.pick();
+    if(key.startsWith('survey-'))return this.survey.action(key.slice(7),target);
     if(key.startsWith('rail-'))return this.rail.action(key.slice(5),target);
     if(key.startsWith('frame-'))return this.board.cardAction(key.slice(6),target);
+    if(this.catalogOnly&&(['copy','paste','reset'].includes(key)||key.startsWith('i-')&&key!=='i-meta'))
+      return notify('Для проявки включите аппаратное ускорение и перезапустите браузер.');
     if(key.startsWith('i-')&&this.active)return this.inspector.action(key.slice(2),target);
     if(this.inspector.cropDraft&&['copy','paste','web-export','full-export','reset'].includes(key))
       this.inspector.changeMode('done');
@@ -721,13 +717,14 @@ class AirFrames {
           '<div class="row pop-rating">'+stars(this.active.rating)+separator+
           button('flag','flag','Отобрать','iconbtn','aria-pressed="'+(this.active.flag===1)+'"',16)+
           button('reject','flag-off','Отклонить','iconbtn','aria-pressed="'+(this.active.flag===-1)+'"',16)+'</div><hr>'+
-          item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
-          item('reset','rotate-ccw','Сбросить проявку')+'<hr>':'')+
-        item('rename','pencil','Переименовать')+item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
+          (this.catalogOnly?'':item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
+          item('reset','rotate-ccw','Сбросить проявку')+'<hr>'):'')+
+        item('rename','pencil','Переименовать')+'<hr>'+this.survey.menu()+'<hr>'+
+        item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
         '<hr>'+item('home','layout-dashboard','Мои проекты'));
       case 'rename':return this.home.rename(this.project);
       case 'import-menu':return popup(target,item('add-files','image-plus','Добавить фотографии','Ctrl O')+
-        item('add-folder','folder-plus','Добавить папку')+'<hr>'+item('import-xmp','file-up','Импорт XMP'));
+        item('add-folder','folder-plus','Добавить папку')+this.linked.menu()+'<hr>'+item('survey-import','route','Импорт GPX')+item('import-xmp','file-up','Импорт XMP'));
       case 'copy':this.commit();return settingsDialog(this);
       case 'paste':this.commit();return settingsDialog(this,true);
       case 'web-export':case 'full-export':
@@ -859,11 +856,12 @@ class AirFrames {
   }
   events(){
     const input=$('#files');input.accept=accepts;
-    for(const node of [input,$('#directory'),$('#weightsInput'),$('#presetsInput')]) {
+    for(const node of [input,$('#directory'),$('#weightsInput'),$('#presetsInput'),$('#tracksInput')]) {
       node.onchange=()=>{
         const files=Array.from(node.files);node.value='';
         if(node.id==='weightsInput')return run(()=>this.denoise.importWeights(files[0]));
         if(node.id==='presetsInput')return run(()=>this.importXmp(files));
+        if(node.id==='tracksInput'){closeDialog();return run(()=>this.survey.importTracks(files));}
         const dir=files[0]?.webkitRelativePath?.split('/')[0];
         run(()=>this.addFiles(files,dir));
       };
@@ -896,7 +894,7 @@ class AirFrames {
     window.addEventListener('drop',e=>{
       e.preventDefault();depth=0;drop.hidden=true;
       if(dialogOpen())return;
-      dropFiles(e.dataTransfer).then(({files,name})=>this.addFiles(files,name)).catch(report);
+      this.scanInputs(task=>dropFiles(e.dataTransfer,task)).catch(report);
     });
     const flush=()=>{
       if(this.pendingEdit)this.commit();

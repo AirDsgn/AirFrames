@@ -56,11 +56,18 @@ with browser() as (p,errors):
     else:
         p.locator('#files').set_input_files(dict(name='padded.dng',mimeType='application/octet-stream',
             buffer=(source/'range.dng').read_bytes()+bytes(23*1024**2)))
-    p.wait_for_function("()=>!af.imports.size",timeout=180000)
+    # Web Locks grants access asynchronously. There is an idle interval
+    # before the first job and another while the final save is flushing.
+    # Require an outcome, not just an empty queue. A successful oversize
+    # import is still a failure and must not time out unobserved.
+    p.wait_for_function("""before=>!af.imports.size && (af.errorLog.length ||
+        af.photos.some(p=>!p.pending && !before.includes(p.id)))""",
+        arg=after['onBoard'],timeout=180000)
     if not p.evaluate('af.errorLog.length'):
         raise RuntimeError(('CDP did not enforce a quota',inventory(),result['quota']))
     result['quotaMessage']=failure()
     assert inventory()==after
+    assert not p.evaluate("async()=> (await af.db.related('ingest', af.project.id)).length")
     quota()
     # A synchronous DataError in a later key cannot commit an earlier key.
     rollback=p.evaluate("""async()=>{

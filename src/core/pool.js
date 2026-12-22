@@ -36,7 +36,7 @@ export class WorkerPool {
     const neural=kind==='render'&&payload.state.neural.engine==='onnx';
     const reuse=neural?JSON.stringify([payload.id,payload.w,payload.h,payload.rect,payload.state.crop,payload.state.neural]):null;
     if(key) this.cancelPending(key,reuse);
-    const stop=key&&(neural||kind==='presets')&&typeof SharedArrayBuffer!=='undefined'
+    const stop=key&&(neural||kind==='presets'||kind==='index')&&typeof SharedArrayBuffer!=='undefined'
       ?new Int32Array(new SharedArrayBuffer(4)):null;
     return new Promise((resolve,reject)=>{
       this.queue.push({seq:++this.next,kind,payload,oninfo,key,priority,resolve,reject,transfer,stop,reuse});
@@ -66,6 +66,11 @@ export class WorkerPool {
       task.reject(new DOMException('Заменено новым запросом','AbortError'));return false;
     });
   }
+  cancelTasks(){
+    const keys=new Set(this.queue.map(t=>t.key));
+    for(const {task} of this.workers)if(task)keys.add(task.key);
+    for(const key of keys)this.cancelPending(key);
+  }
   close() {
     const reason=new DOMException('Обработка остановлена','AbortError');
     for(const t of this.queue) t.reject(reason);
@@ -77,4 +82,5 @@ export class WorkerPool {
 export const parallelism=Math.max(1,Math.min(3,Math.floor((navigator.hardwareConcurrency||4)/2),Math.floor((navigator.deviceMemory||4)/2)));
 export const preview=new WorkerPool(1,'Просмотр');
 export const indexing=new WorkerPool(parallelism,'Каталог');
-export const photoInput=p=>({id:p.id,name:p.originalName||p.name,displayName:p.name,state:p.state,meta:p.meta});
+export const photoInput=p=>({id:p.id,name:p.originalName||p.name,displayName:p.name,state:p.state,meta:p.meta,
+  ...(p.folderId?{folderId:p.folderId,sourceHandle:p.sourceHandle,sourcePath:p.sourcePath,sourceModified:p.sourceModified}:{})});

@@ -16,7 +16,7 @@
 
 This software is based in part on the work of the Independent JPEG Group.
 
-[Исходный код обёртки](wasm/src/decoder.cpp) и [скрипт сборки](wasm/src/build.sh) поставляются с декодером. Скрипт содержит точные адреса исходников и SHA-256 входных архивов. Для пересборки нужен Emscripten 4.0.23, Bash, Python 3, GNU make, curl, tar и обычный инструментарий GNU. Активируйте окружение SDK и из корня AirFrames вызовите `bash wasm/src/build.sh /абсолютный/путь/к/рабочему/каталогу`. Рабочий каталог предусмотрен для промежуточных файлов сборки. Воспроизводить эту сборку для начала работы с редактором не требуется.
+[Исходный код обёртки](wasm/src/decoder.cpp), [адаптер чтения по страницам](wasm/src/file_stream.hpp) и [скрипт сборки](wasm/src/build.sh) поставляются с декодером. Скрипт содержит точные адреса исходников и SHA-256 входных архивов. Для пересборки нужен Emscripten 4.0.23, Bash, Python 3, GNU make, curl, tar и обычный инструментарий GNU. Активируйте окружение SDK и из корня AirFrames вызовите `bash wasm/src/build.sh /абсолютный/путь/к/рабочему/каталогу`. Рабочий каталог предусмотрен для промежуточных файлов сборки. Воспроизводить эту сборку для начала работы с редактором не требуется.
 
 Встроенный [sRGB.icc](assets/sRGB.icc) создан через Little CMS, описание `sRGB built-in`, строка авторских прав `No copyright, use freely`. Профиль включается в TIFF, создаваемый редактором.
 
@@ -43,8 +43,8 @@ AirFrames S и D обучены для этой поставки на синте
 
 |Файл|SHA-256|
 |---|---|
-|`wasm/libraw.mjs`|`a778a6018afa9b9df5401e33315d2736e5c8cfc0c9f5bf74bac7c8e55f584695`|
-|`wasm/libraw.wasm`|`5009ca12ba281ed68756d7d3b65a01df878580d07378f14a96d23bf75c24c0b9`|
+|`wasm/libraw.mjs`|`4435b74087adbc96da5a74022264dc4ae0a997ab0e9bbd41833f7672f1c7b7ea`|
+|`wasm/libraw.wasm`|`4664b743569962250f82f039e8f4f7c6361baf488c4f4fc887c9067083ad2112`|
 |`wasm/src/libraw.tar.gz`|`83626bd442484611d6c1e525858e3e3dc8e61b844e65b6498ec11b9a99963636`|
 |`wasm/airframes-s.onnx`|`a0aa4718d374e7c3878a8a4a7143a7c4630b43d2c4c3675cb421248a61e3ce47`|
 |`wasm/airframes-d.onnx`|`f5be807fded8e7f58785a0506c9646be825562887c9d56316eb4bc59fd5699ce`|

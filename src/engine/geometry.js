@@ -60,10 +60,15 @@ export function transformUV(meta,crop,rect,orientation=1) {
   const [x,y]=f(0,0),[a,b]=f(1,0),[c,d]=f(0,1);
   return [a-x,b-y,0,c-x,d-y,0,x,y,1];
 }
-export function webGeometry(meta,crop,mode,focus=[.5,.5]) {
+export function webGeometry(meta,crop,mode,focus=[.5,.5],limit=1920) {
   if(mode==='full')return {crop,...sizeOf(meta,crop)};
   const {w,h}=extentOf(meta,crop);
   const long=Math.max(w,h);
+  if(mode==='limit'){
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100000)throw Error('Проверьте ограничение длинной стороны.');
+    const factor=Math.min(1,limit/long);
+    return {crop,w:pixels(w*factor),h:pixels(h*factor)};
+  }
   if(mode==='long')return {crop,w:pixels(1920*w/long),h:pixels(1920*h/long)};
   const landscape=w>=h-8*Number.EPSILON*long;
   const width=landscape?1920:1080,height=landscape?1080:1920;

@@ -25,7 +25,7 @@ def inspect(out,desktop=False):
         requested=asm.find('.//{*}requestedExecutionLevel').attrib
         assert requested=={'level':'asInvoker','uiAccess':'false'}
         assert 'permonitorv2' in asm.find('.//{*}dpiAwareness').text.lower()
-        assert '1.1.3'.encode('utf-16le') in items[16,1]
+        assert '1.2.0'.encode('utf-16le') in items[16,1]
         group=items[14,1]
         assert struct.unpack_from('<HHH',group)==(0,1,10)
         sizes=[]

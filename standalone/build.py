@@ -78,9 +78,9 @@ for ui,obj,node in [('detail','ro','viewport'),('denoise','resize','loupe')]:
 
 s=source('core/storage.js')
 s=splice(s,'// Catalog descriptors','const request=',"""// The HTML edition keeps its own local catalog. Binary contents are indexed independently.
-const stores=['projects','photos','history','presets','models','preferences','cleanup','files'];
+const stores=['projects','photos','photoData','history','presets','models','preferences','cleanup','routes','ingest','folders','files'];
 """)
-s=change(s,"indexedDB.open('airframes-local',2)","indexedDB.open('airframes-html',1)")
+s=change(s,"indexedDB.open('airframes-local',4)","indexedDB.open('airframes-html',3)")
 s=splice(s,"    this.root=await navigator.storage.getDirectory();","    const queued=","")
 s=splice(s,"  async store(id,blob,dir=this.originals)","  commitCover(",(D/'catalog.methods.js').read_text())
 s=change(s,'await (await this.models.getFileHandle(id)).getFile()', "await this.binary('models',id)")
@@ -95,7 +95,7 @@ s=splice(s,"    const worker=new Worker(","    worker.onmessage=", """    const 
 """)
 s=change(s,'    slot.worker.terminate();','    slot.port.close();\n    slot.worker.terminate();')
 s=change(s,'    worker.onmessage=({data})=>{','    worker.onmessage=async({data})=>{')
-s=change(s,'      slot.task=null;',"""      if(data.name==='NoWorkerGL'&&!slot.local&&!task.transfer.length&&await enableWindowGPU()){
+s=change(s,'      slot.task=null;',"""      if(data.name==='WebGLUnavailable'&&!slot.local&&!task.transfer.length&&await enableWindowGPU()){
         if(!this.workers.includes(slot)||slot.task!==task)return;
         slot.task=null;
         this.remove(slot);
@@ -105,7 +105,7 @@ s=change(s,'      slot.task=null;',"""      if(data.name==='NoWorkerGL'&&!slot.l
         return;
       }
       slot.task=null;""")
-s=splice(s,"    const stop=key&&","    return new Promise((resolve,reject)=>{","    const stop=!!(key&&(neural||kind==='presets'));\n")
+s=splice(s,"    const stop=key&&","    return new Promise((resolve,reject)=>{","    const stop=!!(key&&(neural||kind==='presets'||kind==='index'));\n")
 s=splice(s,'    for(const {task} of this.workers)if(task?.stop', '    this.queue=this.queue.filter', """    for(const {task,worker} of this.workers)if(task?.stop&&task.key===key&&(!reuse||reuse!==task.reuse))
       worker.postMessage({kind:'supersede',seq:task.seq});
 """)
@@ -113,9 +113,6 @@ write('core/pool.js',s)
 
 s="import {attachBundle,asset} from './embedded-worker.js';\n"+source('workers/develop.js')
 s=change(s,'let renderer, originalDirectory;','let renderer;')
-s=change(s,"  renderer??=await createRenderer({lazy:true});\n  const frame=await decode(file,name,{meta});","  const frame=await decode(file,name,{meta});")
-s=change(s,"  const {file,name}=data;\n  const meta=await readMetadata(file);",
-         "  const {file,name}=data;\n  renderer??=await createRenderer({lazy:true});\n  const meta=await readMetadata(file);")
 s=splice(s,'  originalDirectory??=', 'async function prepare(data,level,signal)',"""  return asset('originals',data.id);
 }
 """)
@@ -167,8 +164,7 @@ s=change(s,'instance??=makeDecoder().catch(',
             "instance??=unpack('libraw').then(bytes=>makeDecoder({wasmBinary:new Uint8Array(bytes),locateFile:name=>name})).catch(")
 write('engine/decode.js',s)
 s=source('engine/gpu.js')
-s=change(s,"throw new Error('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение в браузере.');",
-         "throw new DOMException('Для проявки нужны WebGL 2 и EXT_color_buffer_float. Включите аппаратное ускорение или откройте файл в Chrome или Edge.','NoWorkerGL');")
+assert "'WebGLUnavailable'" in s
 shader_map={f.stem:f.read_text() for f in sorted((A/'src/shaders').glob('*.glsl'))}
 assert len(shader_map)==23
 s=splice(s,'async function shaderFiles(){','export async function createGPU(', """async function shaderFiles(){
@@ -277,7 +273,7 @@ for key in ['camera','first-project']:parts.append(binary(key,(A/('assets/'+key+
 parts.append(binary('notices',notices(),False))
 page=(A/'index.html').read_text()
 styles=re.findall(r'<link rel="stylesheet" href="(styles/[^"]+)">',page)
-assert len(styles)==8
+assert len(styles)==9
 css='\n'.join((A/cssfile).read_text() for cssfile in styles)
 for font in ['cyrillic','latin']:
     rel='assets/fonts/'+font+'.woff2'
@@ -288,7 +284,7 @@ page=splice(page,'  <link rel="preload" as="font" type="font/woff2" crossorigin 
 main='\n'+main+'\n'
 script_hash="' '".join('sha256-'+b64(hashlib.sha256(src).digest()) for src in (main.encode(),worker))
 policy="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src '"+script_hash+"' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'"
-page=change(page,'<meta charset="utf-8">','<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="'+policy+'">\n  <meta name="application-name" content="AirFrames">\n  <meta name="version" content="1.1.3 HTML">\n  <!-- AirFrames offline. Third-party notices and LibRaw sources are included in Settings. -->')
+page=change(page,'<meta charset="utf-8">','<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="'+policy+'">\n  <meta name="application-name" content="AirFrames">\n  <meta name="version" content="1.2.0 HTML">\n  <!-- AirFrames offline. Third-party notices and LibRaw sources are included in Settings. -->')
 page=change(page,'<script type="module" src="./src/main.js"></script>',
             '<noscript>Разрешите JavaScript и откройте AirFrames.html в Chrome или Edge.</noscript>\n'+'\n'.join(parts)+'\n<script>'+main+'</script>')
 assert not any(term in page for term in ('src="./','href="./','sourceMappingURL='))

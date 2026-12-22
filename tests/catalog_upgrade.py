@@ -1,4 +1,4 @@
-"""Create a real 0.22.2 Sony catalog, then reopen the same origin on the updated server."""
+"""Create an edited Sony catalog in an older checkout, then upgrade the same origin."""
 from session import *
 from contextlib import contextmanager,ExitStack
 import os,subprocess,sys,re,base64,io
@@ -10,10 +10,12 @@ old,raw=map(lambda x:Path(x).resolve(),sys.argv[1:3])
 new=Path(__file__).resolve().parent.parent
 @contextmanager
 def serve(root,port=0):
-    proc=subprocess.Popen(['./start.sh','--port',str(port),'--no-open'],cwd=root,stdout=subprocess.PIPE,text=True)
+    server=root/'server'/'serve.py'
+    base=[sys.executable,'-B',str(server)] if server.is_file() else ['./start.sh']
+    proc=subprocess.Popen([*base,'--port',str(port),'--no-open'],cwd=root,stdout=subprocess.PIPE,text=True)
     try:
         line=proc.stdout.readline()
-        m=re.search(r'http://localhost:(\d+)/',line)
+        m=re.search(r'http://(?:localhost|127\.0\.0\.1):(\d+)/',line)
         assert m,line
         yield m[0],int(m[1])
     finally:

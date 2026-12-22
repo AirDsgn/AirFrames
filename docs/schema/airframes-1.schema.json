@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:airframes:export:1.0.0",
+  "title": "AirFrames 1.0.0 · metadata.json, cameras.json, groups.json",
+  "description": "Проверка любого из трёх документов. Дополнительные поля разрешены. Единицы, оси и ограничения описаны в docs/METADATA.md.",
+  "oneOf": [{"$ref": "#/$defs/metadata"}, {"$ref": "#/$defs/cameras"}, {"$ref": "#/$defs/groups"}],
+  "$defs": {
+    "positive": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "time": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,9})?(?:Z|[+-]\\d\\d:\\d\\d)?$"
+    },
+    "coordinateLabel": {"enum": ["T", "M", null]},
+    "crop": {
+      "type": "object",
+      "required": ["x", "y", "width", "height", "aspect"],
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "width": {"type": "number", "exclusiveMinimum": 0},
+        "height": {"type": "number", "exclusiveMinimum": 0},
+        "aspect": {"type": ["string", "null"]}
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "required": [
+        "originalWidth",
+        "originalHeight",
+        "displayWidth",
+        "displayHeight",
+        "orientationOriginal",
+        "orientationOutput",
+        "crop",
+        "rotationDeg",
+        "straightenDeg",
+        "mirrorX",
+        "mirrorY",
+        "digitalZoomRatio",
+        "outputToSensorUV",
+        "fieldModel",
+        "focalPixelsX",
+        "focalPixelsY",
+        "principalPointPx",
+        "activeWidthMm",
+        "activeHeightMm",
+        "source"
+      ],
+      "properties": {
+        "originalWidth": {"type": "integer", "minimum": 1},
+        "originalHeight": {"type": "integer", "minimum": 1},
+        "displayWidth": {"type": "integer", "minimum": 1},
+        "displayHeight": {"type": "integer", "minimum": 1},
+        "orientationOriginal": {"type": ["integer", "null"], "minimum": 1, "maximum": 8},
+        "orientationOutput": {"const": 1},
+        "crop": {"$ref": "#/$defs/crop"},
+        "rotationDeg": {"type": "integer", "multipleOf": 90},
+        "straightenDeg": {"type": "number"},
+        "mirrorX": {"type": "boolean"},
+        "mirrorY": {"type": "boolean"},
+        "digitalZoomRatio": {"$ref": "#/$defs/positive"},
+        "outputToSensorUV": {"type": "array", "minItems": 9, "maxItems": 9, "items": {"type": "number"}},
+        "fieldModel": {"enum": [null, "rectilinear-estimate"]},
+        "focalPixelsX": {"$ref": "#/$defs/positive"},
+        "focalPixelsY": {"$ref": "#/$defs/positive"},
+        "principalPointPx": {"type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "activeWidthMm": {"$ref": "#/$defs/positive"},
+        "activeHeightMm": {"$ref": "#/$defs/positive"},
+        "source": {"enum": ["embedded-exif", "libraw-header", "decoder"]},
+        "aspectAssumption": {"const": "centered-active-area"}
+      }
+    },
+    "track": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["id", "segment", "gapSeconds", "endpointAccuracyM"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "segment": {"type": "integer", "minimum": 0},
+            "gapSeconds": {"type": "number", "minimum": 0},
+            "endpointAccuracyM": {
+              "type": ["array", "null"],
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {"type": ["number", "null"], "minimum": 0}
+            }
+          }
+        }
+      ]
+    },
+    "camera": {
+      "type": "object",
+      "required": ["id", "make", "model", "sensorWidthMm", "sensorHeightMm", "sensorSource", "monochrome"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "make": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "sensorWidthMm": {"$ref": "#/$defs/positive"},
+        "sensorHeightMm": {"$ref": "#/$defs/positive"},
+        "sensorSource": {"enum": ["manual", "profile", null]},
+        "monochrome": {"type": ["boolean", "null"]}
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": ["photoId", "status", "method"],
+      "properties": {
+        "photoId": {"type": "string", "minLength": 1},
+        "status": {"enum": ["suggested", "confirmed"]},
+        "method": {"type": "string", "minLength": 1}
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["id", "referencePhotoId", "members"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "referencePhotoId": {"type": "string", "minLength": 1},
+        "members": {"minItems": 1, "type": "array", "items": {"$ref": "#/$defs/member"}}
+      }
+    },
+    "photo": {
+      "type": "object",
+      "required": [
+        "id",
+        "sessionId",
+        "originalFileName",
+        "currentFileName",
+        "exportedFileName",
+        "relativePath",
+        "cameraId",
+        "cameraMake",
+        "cameraModel",
+        "lensMake",
+        "lensModel",
+        "focalLengthMm",
+        "equivalentMm",
+        "apertureFNumber",
+        "exposureSeconds",
+        "exposureBiasEV",
+        "iso",
+        "monochrome",
+        "sensorWidthMm",
+        "sensorHeightMm",
+        "originalWidth",
+        "originalHeight",
+        "exportedWidth",
+        "exportedHeight",
+        "horizontalFovDeg",
+        "verticalFovDeg",
+        "geometry",
+        "captureTimeOriginal",
+        "captureTimeCorrected",
+        "captureTimeExported",
+        "clockOffsetSeconds",
+        "utcOffsetOverride",
+        "captureInstantUtc",
+        "latitude",
+        "longitude",
+        "altitudeM",
+        "gpsTime",
+        "gpsSource",
+        "gpsAccuracyM",
+        "gpsEstimated",
+        "gpsDatum",
+        "gpsProcessingMethod",
+        "dop",
+        "hdop",
+        "vdop",
+        "pdop",
+        "speedMps",
+        "courseDeg",
+        "courseReference",
+        "track",
+        "azimuthDeg",
+        "azimuthReference",
+        "pitchDeg",
+        "rollDeg",
+        "cameraHeightM",
+        "groupId",
+        "referencePhotoId",
+        "associationStatus",
+        "sources"
+      ],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "sessionId": {"type": "string", "minLength": 1},
+        "originalFileName": {"type": "string", "minLength": 1},
+        "currentFileName": {"type": "string", "minLength": 1},
+        "exportedFileName": {"type": "string", "pattern": "^[^/\\\\]+$"},
+        "relativePath": {"type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[^\\\\]+$"},
+        "cameraId": {"type": ["string", "null"]},
+        "cameraMake": {"type": ["string", "null"]},
+        "cameraModel": {"type": ["string", "null"]},
+        "lensMake": {"type": ["string", "null"]},
+        "lensModel": {"type": ["string", "null"]},
+        "focalLengthMm": {"$ref": "#/$defs/positive"},
+        "equivalentMm": {"$ref": "#/$defs/positive"},
+        "apertureFNumber": {"$ref": "#/$defs/positive"},
+        "exposureSeconds": {"$ref": "#/$defs/positive"},
+        "exposureBiasEV": {"type": ["number", "null"]},
+        "iso": {"$ref": "#/$defs/positive"},
+        "monochrome": {"type": ["boolean", "null"]},
+        "sensorWidthMm": {"$ref": "#/$defs/positive"},
+        "sensorHeightMm": {"$ref": "#/$defs/positive"},
+        "originalWidth": {"type": "integer", "minimum": 1},
+        "originalHeight": {"type": "integer", "minimum": 1},
+        "exportedWidth": {"type": "integer", "minimum": 1},
+        "exportedHeight": {"type": "integer", "minimum": 1},
+        "horizontalFovDeg": {"type": ["number", "null"], "minimum": 0, "maximum": 180},
+        "verticalFovDeg": {"type": ["number", "null"], "minimum": 0, "maximum": 180},
+        "geometry": {"$ref": "#/$defs/geometry"},
+        "captureTimeOriginal": {"$ref": "#/$defs/time"},
+        "captureTimeCorrected": {"$ref": "#/$defs/time"},
+        "captureTimeExported": {"$ref": "#/$defs/time"},
+        "clockOffsetSeconds": {"type": ["number", "null"]},
+        "utcOffsetOverride": {"type": ["string", "null"], "pattern": "^[+-]\\d\\d:\\d\\d$"},
+        "captureInstantUtc": {"$ref": "#/$defs/time"},
+        "latitude": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "longitude": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "altitudeM": {"type": ["number", "null"]},
+        "gpsTime": {"$ref": "#/$defs/time"},
+        "gpsSource": {"enum": [null, "exif", "gpx-interpolated", "gpx-sample"]},
+        "gpsAccuracyM": {"type": ["number", "null"], "minimum": 0},
+        "gpsEstimated": {"type": ["boolean", "null"]},
+        "gpsDatum": {"type": ["string", "null"]},
+        "gpsProcessingMethod": {"type": ["string", "null"]},
+        "dop": {"type": ["number", "null"], "minimum": 0},
+        "hdop": {"type": ["number", "null"], "minimum": 0},
+        "vdop": {"type": ["number", "null"], "minimum": 0},
+        "pdop": {"type": ["number", "null"], "minimum": 0},
+        "speedMps": {"type": ["number", "null"], "minimum": 0},
+        "courseDeg": {"type": ["number", "null"], "minimum": 0, "maximum": 360},
+        "courseReference": {"$ref": "#/$defs/coordinateLabel"},
+        "track": {"$ref": "#/$defs/track"},
+        "azimuthDeg": {"type": ["number", "null"], "minimum": 0, "maximum": 360},
+        "azimuthReference": {"$ref": "#/$defs/coordinateLabel"},
+        "pitchDeg": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "rollDeg": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "cameraHeightM": {"type": ["number", "null"]},
+        "groupId": {"type": ["string", "null"]},
+        "referencePhotoId": {"type": ["string", "null"]},
+        "associationStatus": {"enum": ["suggested", "confirmed", "excluded", "reference", null]},
+        "sources": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "imagesWritten",
+        "photoCount",
+        "processing",
+        "format",
+        "timeMode",
+        "geolocationIncluded",
+        "trackIncluded",
+        "photos"
+      ],
+      "properties": {
+        "schemaVersion": {"const": "1.0.0"},
+        "projectId": {"type": "string", "minLength": 1},
+        "imagesWritten": {"type": "boolean"},
+        "photoCount": {"type": "integer", "minimum": 0},
+        "processing": {"enum": ["neutral", "edited"]},
+        "format": {"enum": ["jpeg", "tiff", "png", "webp"]},
+        "timeMode": {"enum": ["corrected", "original", "none"]},
+        "geolocationIncluded": {"type": "boolean"},
+        "trackIncluded": {"type": "boolean"},
+        "photos": {"type": "array", "items": {"$ref": "#/$defs/photo"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"geolocationIncluded": {"const": false}}},
+          "then": {
+            "properties": {
+              "trackIncluded": {"const": false},
+              "photos": {
+                "items": {
+                  "properties": {
+                    "latitude": {"type": "null"},
+                    "longitude": {"type": "null"},
+                    "altitudeM": {"type": "null"},
+                    "gpsTime": {"type": "null"},
+                    "gpsSource": {"type": "null"},
+                    "gpsAccuracyM": {"type": "null"},
+                    "gpsEstimated": {"type": "null"},
+                    "gpsDatum": {"type": "null"},
+                    "gpsProcessingMethod": {"type": "null"},
+                    "dop": {"type": "null"},
+                    "hdop": {"type": "null"},
+                    "vdop": {"type": "null"},
+                    "pdop": {"type": "null"},
+                    "speedMps": {"type": "null"},
+                    "courseDeg": {"type": "null"},
+                    "courseReference": {"type": "null"},
+                    "track": {"type": "null"},
+                    "azimuthDeg": {"type": "null"},
+                    "azimuthReference": {"type": "null"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"timeMode": {"const": "none"}}},
+          "then": {
+            "properties": {
+              "photos": {
+                "items": {
+                  "properties": {
+                    "captureTimeOriginal": {"type": "null"},
+                    "captureTimeCorrected": {"type": "null"},
+                    "captureTimeExported": {"type": "null"},
+                    "clockOffsetSeconds": {"type": "null"},
+                    "utcOffsetOverride": {"type": "null"},
+                    "captureInstantUtc": {"type": "null"},
+                    "gpsTime": {"type": "null"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"imagesWritten": {"const": false}}},
+          "then": {"properties": {"photos": {"items": {"properties": {"captureTimeExported": {"type": "null"}}}}}}
+        }
+      ]
+    },
+    "cameras": {
+      "type": "object",
+      "required": ["schemaVersion", "projectId", "cameras"],
+      "properties": {
+        "schemaVersion": {"const": "1.0.0"},
+        "projectId": {"type": "string", "minLength": 1},
+        "cameras": {"type": "array", "items": {"$ref": "#/$defs/camera"}}
+      }
+    },
+    "groups": {
+      "type": "object",
+      "required": ["schemaVersion", "projectId", "groups"],
+      "properties": {
+        "schemaVersion": {"const": "1.0.0"},
+        "projectId": {"type": "string", "minLength": 1},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}}
+      }
+    }
+  }
+}

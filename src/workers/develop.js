@@ -1,7 +1,8 @@
-import {contact} from '../engine/contact.js';
+import {contact,orientedPreview} from '../engine/contact.js';
+import {referencedFile} from '../core/references.js';
 import {developViewport} from '../engine/viewport.js';
 import {createRenderer} from '../engine/render.js';
-import {decode,readMetadata,embeddedPreview,rawTypes,extension} from '../engine/decode.js';
+import {decode,readMetadata,embeddedPreview,rawCard,rawTypes,extension} from '../engine/decode.js';
 import {defaults} from '../core/settings.js';
 import {fullRect,sizeOf,fitSize} from '../engine/geometry.js';
 import {neutralFromSample} from '../engine/math.js';
@@ -10,6 +11,8 @@ import {NeuralEngine} from '../engine/onnx.js';
 import {renderExport} from '../engine/export.js';
 import {crc32} from '../core/archive.js';
 import {writeProxy,readProxy,proxyBound} from '../engine/proxies.js';
+import {compareDetail} from '../metadata/visual.js';
+import {contactTile} from '../engine/contact-sheet.js';
 
 let renderer, originalDirectory;
 const network=new NeuralEngine();
@@ -45,6 +48,7 @@ function trim(keep=new Set()) {
 }
 async function original(data) {
   if(data.file) return data.file;
+  if(data.folderId)return referencedFile(data.sourceHandle,data.sourcePath,data.meta?.size,data.sourceModified);
   originalDirectory??=await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
   return (await originalDirectory.getFileHandle(data.id)).getFile();
 }
@@ -59,6 +63,7 @@ async function prepare(data,level,signal) {
     const file=await original(data);
     signal({phase:'decoding'});
     const frame=await decode(file,data.name,{meta:data.meta});
+    if(data.meta?.previewOnly)delete frame.meta.previewOnly;
     const source=await renderer.gpu.upload(frame);
     entry.source=source;
     retained+=source.size+(source.response?.size||0);
@@ -66,6 +71,12 @@ async function prepare(data,level,signal) {
   lru.delete(data.id);
   lru.set(data.id,entry);
   const src=small&&entry.board?entry.board:entry.source;
+  if(data.meta?.previewOnly&&src?.meta&&!src.meta.previewOnly){
+    // Clock and capture metadata came from EXIF at link time. Camera WB,
+    // native active area and the raw matrix are only final after LibRaw.
+    if(data.state.Temperature===data.meta.kelvin)data.state.Temperature=src.meta.kelvin;
+    signal({phase:'camera',meta:src.meta});
+  }
   if(level==='proxy' && Math.max(src.w,src.h)<=1350) level='source';
   if(!entry[level]){
     const base=level==='mini'&&entry.proxy?entry.proxy:src;
@@ -84,16 +95,66 @@ async function thumbnail(source,state,limit=proxyBound) {
     return await canvas.convertToBlob({type:'image/webp',quality:.91});
   } finally {renderer.gpu.release(target);}
 }
-async function indexFile(data,signal) {
+async function cardPreview(data,source){
+  const thumb=await thumbnail(source,data.state);
+  let calibration;
+  if(data.meta?.rebuildMono&&source.meta.rawChannels){
+    const {rawChannels,scale}=source.meta;
+    calibration={rawChannels,scale,proxy:null};
+    // Both cover and thumbnail ask prepare() for the unedited board plane.
+    if(!data.folderId)calibration.proxy=await writeProxy(data.id,renderer.gpu,source);
+  }
+  return {thumb,tile:await contactTile(thumb),calibration};
+}
+async function indexFile(data,signal,check) {
   const {file,name}=data;
   const meta=await readMetadata(file);
+  check();
+  const format=extension(name);
+  if((data.linked||data.catalogOnly)&&rawTypes.includes(format)){
+    let card=await rawCard(file,meta);
+    check();
+    // A standalone browser without a synchronous worker reader can still
+    // display an embedded EXIF preview. Never take a 160×120 thumbnail's
+    // dimensions as the sensor geometry of a multi-megabyte image.
+    if(!card&&typeof FileReaderSync!=='function'&&meta.exifWidth>0&&meta.exifHeight>0&&
+       (Math.max(meta.exifWidth,meta.exifHeight)>512||file.size<256*1024)){
+      const preview=await embeddedPreview(file);
+      const turn=meta.sourceOrientation>=5;
+      if(preview)card={preview,meta:{...meta,width:turn?meta.exifHeight:meta.exifWidth,
+        height:turn?meta.exifWidth:meta.exifHeight,raw:true,format:format.toUpperCase(),size:file.size,
+        kelvin:6500,previewOnly:true,codec:'EXIF · встроенная миниатюра',previewBytes:preview.size}};
+    }
+    if(card){
+      const thumb=await orientedPreview(card.preview,card.meta.orientation||card.meta.sourceOrientation).catch(()=>null);
+      const tile=await contactTile(thumb);
+      if(tile)return {meta:card.meta,state:defaults(card.meta),thumb,tile,
+        ...(!data.linked?{thumbRevision:-1}:{})};
+    }
+    // Missing or corrupt preview. Use the regular linear RAW path below.
+  }
+  if(data.catalogOnly){
+    // No float framebuffer. Validate the original with the usual decoder
+    // and keep its real dimensions and camera data. A contact sheet may
+    // display a camera JPEG, but it cannot supply pixels to the renderer.
+    const frame=await decode(file,name,{meta});
+    try{
+      check();
+      const source=frame.bitmap||(format==='png'?file:await embeddedPreview(file));
+      const thumb=source?await orientedPreview(source,frame.bitmap||format==='png'?1:frame.orientation).catch(()=>null):null;
+      const tile=await contactTile(thumb);
+      return {meta:frame.meta,state:defaults(frame.meta),thumb,tile,thumbRevision:-1};
+    }finally{frame.bitmap?.close();}
+  }
   if(data.embeddedSize)meta.previewBytes=data.embeddedSize;
   else if(rawTypes.includes(extension(name))||/\.jpe?g$/i.test(name)) {
     const cover=await embeddedPreview(file);
     if(cover) {meta.previewBytes=cover.size;signal({phase:'preview',cover,meta});}
   }
+  check();
   renderer??=await createRenderer({lazy:true});
   const frame=await decode(file,name,{meta});
+  check();
   signal({phase:'rendering',meta:frame.meta});
   const src=await renderer.gpu.upload(frame);
   let proxy;
@@ -107,13 +168,17 @@ async function indexFile(data,signal) {
       if(step<=mark)return;
       mark=step;signal({phase:'rows',rows,height});
     });
-    frame.meta.proxy=await writeProxy(data.id,renderer.gpu,proxy);
+    check();
+    frame.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy);
+    check();
     signal({phase:'rows',rows:proxy.h,height:proxy.h});
     const thumb=await thumbnail(proxy,state);
-    return {meta:frame.meta,state,thumb};
+    return {meta:frame.meta,state,thumb,tile:await contactTile(thumb)};
   } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
 }
 async function work(kind,data,signal,check) {
+  if(kind==='visual')return {match:await compareDetail(data)};
+  if(kind==='metadata')return {meta:await readMetadata(await original(data)),tile:await contactTile(data.thumb)};
   if(kind==='contact') return (await contact(data.file))||{};
   if(kind==='model') {
     try {
@@ -126,23 +191,24 @@ async function work(kind,data,signal,check) {
     if(!data.ids?.length) await network.dispose();
     return {retained};
   }
-  if(kind==='index')return await indexFile(data,signal);
+  if(kind==='index')return await indexFile(data,signal,check);
   renderer??=await createRenderer({lazy:true});
   const gpu=renderer.gpu;
+  if(kind==='graphics')return true;
   if(kind==='stats') return {...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison};
   const {id,state:s}=data;
   if(kind==='export'||kind==='thumbnail') {
     const source=await prepare(data,kind==='export'?'source':'board',signal);
     try {
-      if(kind==='thumbnail') return {thumb:await thumbnail(source,s)};
+      if(kind==='thumbnail')return await cardPreview(data,source);
       const result=await renderExport(renderer,source,s,data.options,network,fraction=>signal({phase:'tiles',fraction}));
       const crc=data.options.archive?await crc32(result.blob):undefined;
-      return {...result,crc,stats:gpu.stats(),provider:network.provider};
+      return {...result,crc,stats:gpu.stats(),provider:network.provider,decoded:data.meta?.previewOnly?source.meta:null};
     } finally {evict(id);network.clearCache();gpu.trim(24*1024**2);}
   }
   if(kind==='cover') {
     const source=await prepare(data,'board',signal);
-    return {thumb:await thumbnail(source,s)};
+    return cardPreview(data,source);
   }
   if(kind==='presets') {
     const source=await prepare(data,'mini',signal);

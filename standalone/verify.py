@@ -62,6 +62,7 @@ with zipfile.ZipFile(io.BytesIO(packed['notices'])) as zipped:
     for line in zipped.read('SHA256SUMS').decode().splitlines():
         sha,name=line.split('  ',1)
         assert hashlib.sha256(zipped.read(name)).hexdigest()==sha
-    assert zipped.read('wasm/src/libraw.tar.gz')==(root/'wasm/src/libraw.tar.gz').read_bytes()
+    for source in ('libraw.tar.gz','decoder.cpp','file_stream.hpp','build.sh'):
+        assert zipped.read('wasm/src/'+source)==(root/'wasm/src'/source).read_bytes()
 print('Verified embedded app code and CSP, engine, WASM, models, profile, styles, fonts, illustrations, presets and notices.')
 print(hashlib.sha256(data).hexdigest(),file.name,len(data))

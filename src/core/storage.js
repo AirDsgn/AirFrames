@@ -1,19 +1,25 @@
 // Catalog descriptors live in IDB. Originals, linear preview caches and model files live in OPFS.
-const stores=['projects','photos','history','presets','models','preferences','cleanup'];
+const stores=['projects','photos','photoData','history','presets','models','preferences','cleanup','routes','ingest','folders'];
 const request=req=>new Promise((resolve,reject)=>{
   req.onsuccess=()=>resolve(req.result);
   req.onerror=()=>reject(req.error);
 });
 export class Catalog {
   async open() {
-    const req=indexedDB.open('airframes-local',2);
+    const req=indexedDB.open('airframes-local',4);
+    this.thumbnails=new Map();
     req.onupgradeneeded=()=>{
       for(const name of stores) {
         if(req.result.objectStoreNames.contains(name))continue;
         const store=req.result.createObjectStore(name,{keyPath:'id'});
-        if(name==='photos') store.createIndex('project','project');
+        if(['photos','photoData','routes','ingest','folders'].includes(name))store.createIndex('project','project');
+      }
+      for(const name of ['photos','photoData']){
+        const photos=req.transaction.objectStore(name);
+        if(!photos.indexNames.contains('projectPage'))photos.createIndex('projectPage',['project','id']);
       }
     };
+    req.onblocked=()=>this.onblocked?.();
     this.db=await request(req);
     this.db.onversionchange=()=>this.db.close();
     this.root=await navigator.storage.getDirectory();
@@ -24,29 +30,130 @@ export class Catalog {
     this.resuming=this.finishRemoval(queued.map(row=>row.id));
     return this;
   }
-  get(table,id) {return request(this.db.transaction(table).objectStore(table).get(id));}
-  all(table) {return request(this.db.transaction(table).objectStore(table).getAll());}
-  list(id) {return request(this.db.transaction('photos').objectStore('photos').index('project').getAll(id));}
+  // The original photos store owns one thumbnail per ID. A legacy row also
+  // contains its descriptor. On its first edit the separate descriptor wins
+  // without having to rewrite even one Blob during a database upgrade.
+  remember(id,project,thumb){
+    if(thumb instanceof Blob)this.thumbnails.set(id,{project,ref:new WeakRef(thumb)});
+    else this.thumbnails.delete(id);
+  }
+  async readPhotos(read,one=false){
+    const tx=this.db.transaction(['photos','photoData']);
+    const [base,latest]=await Promise.all(['photos','photoData'].map(name=>request(read(tx.objectStore(name)))));
+    const combine=(row,data)=>{
+      if(!row)return;
+      if(!one||!this.thumbnails.has(row.id))this.remember(row.id,row.project,row.thumb);
+      if(!data)return row;
+      if(data.project!==row.project)throw Error('Неверный проект в записи фотографии.');
+      data.thumb=row.thumb;
+      return data;
+    };
+    if(one)return combine(base,latest);
+    // Both indexes have the same bounds and order. A descriptor is always
+    // written with its owner. Pre-upgrade rows can only omit descriptors.
+    const entries=new Map(latest.map(p=>[p.id,p]));
+    return base.map(p=>combine(p,entries.get(p.id)));
+  }
+  get(table,id) {
+    if(table==='photos')return this.readPhotos(s=>s.get(id),true);
+    return request(this.db.transaction(table).objectStore(table).get(id));
+  }
+  all(table) {
+    if(table==='photos')return this.readPhotos(s=>s.getAll());
+    return request(this.db.transaction(table).objectStore(table).getAll());
+  }
+  related(table,id,keys=false){
+    if(table==='photos'&&!keys)return this.readPhotos(s=>s.index('project').getAll(id));
+    const index=this.db.transaction(table).objectStore(table).index('project');
+    return request(keys?index.getAllKeys(id):index.getAll(id));
+  }
+  async list(id,progress){
+    // Read descriptors in bounded batches. Decoding a single multi-thousand
+    // row getAll result monopolises the renderer even when thumbnails are Blobs.
+    const rows=[];
+    let from=[id];
+    for(;;){
+      const range=IDBKeyRange.bound(from,[id,[]],from.length>1,true);
+      const page=await this.readPhotos(s=>s.index('projectPage').getAll(range,384));
+      rows.push(...page);
+      progress?.(rows.length);
+      if(page.length<384)return rows;
+      from=[id,page.at(-1).id];
+    }
+  }
   async write(upserts={},removals={}) {
     const keys=[...new Set([...Object.keys(upserts),...Object.keys(removals)])];
     if(!keys.length) return;
-    const tx=this.db.transaction(keys,'readwrite');
+    const tx=this.db.transaction(keys.includes('photos')?[...keys,'photoData']:keys,'readwrite');
+    const thumbnails=this.thumbnails,changed=[];
+    let failure;
     const done=new Promise((resolve,reject)=>{
-      tx.oncomplete=()=>resolve();
-      tx.onabort=tx.onerror=()=>reject(tx.error||new Error('Запись каталога прервана'));
+      tx.oncomplete=()=>{
+        if(failure){reject(failure);return;}
+        for(const {id,project,thumb} of changed)this.remember(id,project,thumb);
+        for(const id of removals.photos||[])this.thumbnails.delete(id);
+        resolve();
+      };
+      tx.onabort=()=>reject(failure||tx.error||new Error('Запись каталога прервана'));
     });
-    try {
-      for(const [table,values] of Object.entries(upserts))
-        for(const item of values)tx.objectStore(table).put(item);
-      for(const [table,ids] of Object.entries(removals))
-        for(const id of ids)tx.objectStore(table).delete(id);
-    } catch(error) {
-      // Synchronous failures (invalid keys, structured-clone errors) must
-      // abort earlier requests in the same transaction too.
-      tx.abort();
-      await done.catch(()=>{});
-      throw error;
+    // Queue a bounded number of structured clones at a time. An IDB
+    // success callback runs while this same transaction is active, so a
+    // late invalid row still rolls back the entire edit including history.
+    function* requests(){
+      for(const [table,values] of Object.entries(upserts)){
+        const store=tx.objectStore(table);
+        if(table!=='photos'){
+          for(const item of values)yield store.put(item);
+          continue;
+        }
+        const descriptors=tx.objectStore('photoData');
+        for(const item of values){
+          const {thumb,...data}=item;
+          const known=thumbnails.get(data.id);
+          // A 50k-frame rating must not enqueue 50k Blob copies in one
+          // transaction. Weak references never pin a closed project's media.
+          if(!known||known.project!==data.project||!thumb||known.ref.deref()!==thumb){
+            const row={id:data.id,project:data.project,thumb};
+            yield store.put(row);
+            changed.push(row);
+          }
+          yield descriptors.put(data);
+        }
+      }
+      for(const [table,ids] of Object.entries(removals)){
+        const store=tx.objectStore(table);
+        const descriptors=table==='photos'?tx.objectStore('photoData'):null;
+        for(const id of ids){
+          yield store.delete(id);
+          if(descriptors)yield descriptors.delete(id);
+        }
+      }
     }
+    const next=requests();
+    function batch(){
+      try{
+        let item;
+        for(let i=0;i<128;i++){
+          item=next.next();
+          if(item.done)return;
+        }
+        item.value.onsuccess=batch;
+      }catch(error){
+        failure=error;
+        // An external abort can happen between the thumbnail and descriptor
+        // requests, including in a later batch. abort() then throws a second
+        // InvalidStateError. Always return the original completion promise,
+        // so callers observe exactly one rejection and wait for rollback.
+        try{tx.abort();}
+        catch(abortError){
+          if(abortError.name==='InvalidStateError'){
+            if(error.name==='TransactionInactiveError'||error.name==='InvalidStateError')
+              failure=new Error('Запись каталога прервана. Изменения не применены.');
+          }else failure=abortError;
+        }
+      }
+    }
+    batch();
     return done;
   }
   async store(id,blob,dir=this.originals) {
@@ -76,21 +183,25 @@ export class Catalog {
     // A worker may finish after a second edit, a new cover, a rename,
     // or deletion. Read the latest pair and patch only the generated pixels
     // in a single transaction, never a stale snapshot of the project.
-    const tx=this.db.transaction(['projects','photos'],'readwrite');
-    const projects=tx.objectStore('projects'),photos=tx.objectStore('photos');
-    const p=projects.get(projectId),f=photos.get(photoId);
+    const tx=this.db.transaction(['projects','photos','photoData'],'readwrite');
+    const projects=tx.objectStore('projects'),photos=tx.objectStore('photos'),descriptors=tx.objectStore('photoData');
+    const p=projects.get(projectId),f=photos.get(photoId),d=descriptors.get(photoId);
     return new Promise((resolve,reject)=>{
       let loaded=0,updated=false;
       tx.onabort=()=>reject(tx.error||new Error('Не удалось обновить обложку проекта'));
-      tx.oncomplete=()=>resolve(updated);
-      p.onsuccess=f.onsuccess=()=>{
-        if(++loaded!==2)return;
-        const project=p.result,photo=f.result;
-        if(!photo||!project||photo.project!==projectId||photo.revision!==revision||
+      tx.oncomplete=()=>{
+        if(updated)this.remember(photoId,projectId,thumb);
+        resolve(updated);
+      };
+      p.onsuccess=f.onsuccess=d.onsuccess=()=>{
+        if(++loaded!==3)return;
+        const project=p.result,photo=d.result||f.result;
+        if(!f.result||!project||photo.project!==projectId||photo.revision!==revision||
            project.coverId!==photoId||project.coverRevision!==revision)return;
-        Object.assign(photo,{thumb,thumbRevision:revision});
+        delete photo.thumb;
+        photo.thumbRevision=revision;
         Object.assign(project,{cover:thumb,coverDrawn:revision});
-        photos.put(photo);projects.put(project);updated=true;
+        photos.put({id:photoId,project:projectId,thumb});descriptors.put(photo);projects.put(project);updated=true;
       };
     });
   }
@@ -113,8 +224,9 @@ export class Catalog {
     return ids.length-done.length;
   }
   async deleteProject(id) {
-    const photos=await this.list(id),ids=photos.map(p=>p.id);
-    await this.removeRecords(ids,{},{history:[id],projects:[id]});
+    const [photoIds,routes,ingest,folders]=await Promise.all(['photos','routes','ingest','folders'].map(k=>this.related(k,id,true)));
+    const ids=[...new Set([...photoIds,...ingest])];
+    await this.removeRecords(ids,{},{history:[id],projects:[id],routes,ingest,folders});
     return this.finishRemoval(ids);
   }
   async cacheModel(file,verify) {
@@ -146,6 +258,9 @@ export class SaveQueue {
     this.tail=Promise.resolve();this.writes=0;this.failed=false;this.latest=new Map();
   }
   put(table,...values){
+    this.putList(table,values);
+  }
+  putList(table,values){
     if(!this.pending.has(table)) this.pending.set(table,new Map());
     const entries=this.pending.get(table);
     for(const value of values) entries.set(value.id,value);
@@ -156,7 +271,16 @@ export class SaveQueue {
   flush() {
     clearTimeout(this.timer);
     if(!this.pending.size) return this.tail;
-    const data=Object.fromEntries([...this.pending].map(([name,m])=>[name,structuredClone([...m.values()])]));
+    const data={};
+    for(const [name,m] of this.pending){
+      const rows=[...m.values()];
+      // cleanPhoto has already detached each row from the mutable card.
+      // Its state, metadata, tile and associations are replaced on edit.
+      // Cloning all nested LUTs and thumbnails at once doubles peak memory.
+      if(name==='photos')data[name]=rows;
+      else if(name==='history')data[name]=rows.map(h=>({...h,past:h.past.slice(),future:h.future.slice()}));
+      else data[name]=structuredClone(rows);
+    }
     this.pending.clear();
     // Each flush has its own snapshot. An older failed write cannot overwrite
     // a newer gesture which has already been queued for the same record.
@@ -193,6 +317,6 @@ export class SaveQueue {
 export const newProject=name=>({id:crypto.randomUUID(),name,created:Date.now(),modified:Date.now(),count:0,
   view:{x:0,y:0,z:1,fit:true},cover:null,pinned:false});
 export const cleanPhoto=p=>{
-  const {file,pending,error,live,...saved}=p;
+  const {file,pending,error,live,sourceHandle,processing,draft,...saved}=p;
   return saved;
 };

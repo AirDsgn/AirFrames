@@ -5,6 +5,7 @@ import {setAspect,rotateCrop,sizeOf} from '../engine/geometry.js';
 import {CropDraft} from '../core/crop.js';
 import {applyXMP} from '../xmp/presets.js';
 import {preview,photoInput} from '../core/pool.js';
+import {photoDetails} from './shot.js';
 
 const groups=[
   ['tone','Свет'],['wb','Баланс белого'],['presence','Присутствие'],
@@ -46,12 +47,22 @@ export class Inspector {
     const meta=photo.meta, data=cameraData(meta);
     const clip=(side,label,bit)=>'<button data-action="i-clip-'+bit+'" data-clip="'+side+'" aria-label="'+label+'" data-hint="'+label+'" aria-pressed="'+!!(this.warn&bit)+'"><svg viewBox="0 0 12 12"><path d="M6 1.5 11 10H1Z"/></svg></button>';
     const title=this.app.selection.size>1?'Выбрано '+this.app.selection.size+' · '+photo.name:photo.name;
-    this.root.innerHTML='<div class="photo-info'+(this.mobileHist?' expanded':'')+'"><div class="row filename"><strong class="cut" data-hint="'+escape(photo.name)+'">'+escape(title)+'</strong><span class="file-type">'+escape(meta.format)+'</span><span class="grow"></span>'+
-      button('i-hist','chart-spline','Гистограмма','iconbtn hist-toggle','aria-pressed="'+!!this.mobileHist+'"',16)+button('i-meta','info','Сведения о кадре','iconbtn','',16)+button('hide-inspector','x','Скрыть инспектор','iconbtn','',17)+'</div>'+
+    const head='<div class="photo-info'+(this.mobileHist?' expanded':'')+'"><div class="row filename"><strong class="cut" data-hint="'+escape(photo.name)+'">'+escape(title)+'</strong><span class="file-type">'+escape(meta.format)+'</span><span class="grow"></span>'+
+      (this.app.catalogOnly?'':button('i-hist','chart-spline','Гистограмма','iconbtn hist-toggle','aria-pressed="'+!!this.mobileHist+'"',16))+
+      button('i-meta','info','Сведения о кадре','iconbtn','',16)+button('hide-inspector','x','Скрыть инспектор','iconbtn','',17)+'</div>';
+    if(this.app.catalogOnly){
+      this.root.innerHTML=head+'</div><div class="develop-scroll catalog-shot">'+
+        '<div class="survey-note"><strong>Режим каталога</strong><small>Можно работать с EXIF, часами камер и GPX. Для проявки и экспорта фото нужен WebGL 2. Включите графическое ускорение и перезапустите браузер.</small></div>'+
+        photoDetails(this.app.survey,photo)+'</div>';
+      if(!fresh)$('.develop-scroll',this.root).scrollTop=prev;
+      this.app.headerState();
+      return;
+    }
+    this.root.innerHTML=head+
       '<div class="histogram"><svg id="hist" role="img" aria-label="Гистограмма RGB и яркости" viewBox="0 0 255 96" preserveAspectRatio="none"></svg>'+
       '<button type="button" data-action="i-hist-scope" hidden></button>'+
       clip('shadows','Отсечка теней',1)+clip('lights','Отсечка светов',2)+'</div>'+
-      '<div class="camera-line numeric">'+(data.length?data:[meta.width+' × '+meta.height,meta.bits+' бит',bytes(meta.size)]).map(v=>'<span>'+escape(v)+'</span>').join('')+'</div></div>'+
+      '<div class="camera-line numeric">'+(data.length?data:[meta.width+' × '+meta.height,meta.bits?meta.bits+' бит':'',bytes(meta.size)]).filter(Boolean).map(v=>'<span>'+escape(v)+'</span>').join('')+'</div></div>'+
       '<nav class="ins-nav" aria-label="Инструменты">'+
       [['edit','sliders-horizontal','Проявка'],['styles','swatch-book','Пресеты'],['crop','crop','Кадр'],['noise','sparkles','Шум']].map(([k,g,n])=>button('i-'+k,g,n,'ins-tab','aria-pressed="'+(this.mode===k)+'"',17)).join('')+'</nav>'+
       '<div class="develop-scroll'+(this.mode==='crop'?' crop-scroll':'')+'">'+(this.mode==='edit'?this.editContent():this.mode==='styles'?this.stylesContent(false):this.cropContent())+'</div>'+
@@ -315,17 +326,7 @@ export class Inspector {
     $('.develop-scroll',this.root).scrollTop=0;
     if(mode==='noise')return app.denoise.open();
   }
-  metadata() {
-    const p=this.photo,m=p.meta;
-    const fields=[['Имя',p.name],['Размер',m.width+' × '+m.height+' · '+bytes(m.size)],['Камера',[m.make,m.model].filter(Boolean).join(' ')],['Объектив',m.lens],
-      ['Съёмка',cameraData(m).join('   ·   ')],['Дата',m.date?new Date(m.date).toLocaleString('ru'):null],['Ориентация',m.orientation],
-      ['Формат',m.format+' · '+m.bits+' бит'],['Декодер',m.codec],['Сенсор',m.sensorW&&m.sensorW+' × '+m.sensorH],
-      ['Сжатие RAW',m.rawLoader==='sony_arw6_load_raw()'?'Sony ARW 6':m.rawLoader==='sony_ljpeg_load_raw()'?'Sony Lossless JPEG':null],
-      ['Уровни сенсора',m.white?m.black+' – '+m.white:null],['Баланс камеры',m.raw?'≈ '+m.kelvin+' K':null],
-      ['Профиль ICC',m.iccMode==='chrm'?'PNG · первичные цвета cHRM':m.iccMode==='unreadable'?'Профиль не читается · принят sRGB':m.icc?(m.profile||'Встроенный')+
-        (m.iccMode==='matrix'?' · матрица и TRC':m.iccMode==='browser'?' · браузер':' · Little CMS'):null],['Рабочее пространство','Линейное Rec.709 · D65 · RGBA32F']];
-    modal({title:'Сведения о кадре',glyph:'info',body:'<dl class="metadata">'+fields.filter(([,v])=>!!v).map(([k,v])=>'<dt>'+k+'</dt><dd>'+escape(v)+'</dd>').join('')+'</dl>',footer:button('close-dialog','','Закрыть','secondary')});
-  }
+  metadata(){return this.app.survey.info(this.photo);}
   action(key,target) {
     if(['edit','crop','styles','noise','done','cancel'].includes(key)) return this.changeMode(key);
     if(key.startsWith('clip-')) {

@@ -1,5 +1,24 @@
 import {rawTypes,extension,embeddedPreview} from './decode.js';
 
+// Only an embedded JPEG or an unpacked RGB *thumbnail* reaches this path.
+// The camera can put its own EXIF in the JPEG. Retain just display pixels.
+export async function orientedPreview(preview,tag,edge=480){
+  if(!preview)return null;
+  const bitmap=await createImageBitmap(preview);
+  try{
+    const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
+    const w=Math.max(1,Math.round(bitmap.width*scale)),h=Math.max(1,Math.round(bitmap.height*scale));
+    const canvas=new OffscreenCanvas(tag>=5?h:w,tag>=5?w:h);
+    const ctx=canvas.getContext('2d');
+    ctx.imageSmoothingQuality='high';
+    const transforms={2:[-1,0,0,1,w,0],3:[-1,0,0,-1,w,h],4:[1,0,0,-1,0,h],
+      5:[0,1,1,0,0,0],6:[0,1,-1,0,h,0],7:[0,-1,-1,0,h,w],8:[0,-1,1,0,0,w]};
+    if(transforms[tag])ctx.setTransform(...transforms[tag]);
+    ctx.drawImage(bitmap,0,0,w,h);
+    return await canvas.convertToBlob({type:'image/webp',quality:.93});
+  }finally{bitmap.close();}
+}
+
 // A delivery-only preview lane. It never supplies pixels to a tool or to the exporter.
 export async function contact(file) {
   const ext=extension(file.name);

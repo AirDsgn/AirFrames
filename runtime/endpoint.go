@@ -19,7 +19,7 @@ import (
 // A browser associates its storage with the host AND port. Prefer the
 // last usable origin even after a port conflict has gone away.
 const appName = "AirFrames"
-const appVersion = "1.1.3"
+const appVersion = "1.2.0"
 
 func (h *localHost) URL() string {
 	return fmt.Sprintf("http://localhost:%d/", h.port)
