@@ -24,7 +24,7 @@ python3 tests/volumes.py
 python3 tests/monochrome.py "$out/mono"
 node tests/mono_plane.mjs "$out/mono"
 python3 tests/import_safety.py "$out/ingest"
-python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},mono/raw,package/{art,series,metas,offline}}.zip
+python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,package/{art,series,metas,offline}}.zip
 ```
 
 | Проверка | Что сравнивается |
@@ -39,7 +39,21 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},mono
 | `monochrome.py` и `mono_plane.mjs` | Два синтетических одноканальных DNG. Уровни сенсора до рендера и готовые снимки. Дополнительные аргументы для Node — предыдущая версия распакованного приложения, затем список исходных RAW для побайтного сравнения |
 | `import_safety.py` | Аварийная остановка перед индексацией, очистка после отмены, хеш оригинала, повторное разрешение, конфликт изменённого файла. Опция `--raw файл1.ARW файл2.ARW` включает реальные входы только для локальной проверки |
 
-`field_workflow.py`, `metadata_export.py`, `reconstruction.py`, `monochrome.py` и `import_safety.py` также принимают `--html путь/AirFrames.html` или `--native`. В Linux после `python3 tools/build.py --os linux --desktop --check` последний вариант запускает реальный сервер Desktop и проверяет его JS-мост в Chromium. Само нативное окно запускается в Windows посредством `AirFrames.exe --window-check`. Проверка включает запись и чтение EXIF с коррекцией GPX и удалёнными координатами в публичном варианте.
+`field_workflow.py`, `metadata_export.py`, `metadata_privacy.py`, `reconstruction.py`, `monochrome.py`, `pentax_mono.py` и `import_safety.py` также принимают `--html путь/AirFrames.html` или `--native`. В Linux после `python3 tools/build.py --os linux --desktop --check` последний вариант запускает реальный сервер Desktop и проверяет его JS-мост в Chromium. Само нативное окно запускается в Windows посредством `AirFrames.exe --window-check`. Проверка включает запись и чтение EXIF с коррекцией GPX и удалёнными координатами в публичном варианте.
+
+### Дополнительные проверки с публичными RAW
+
+Следующие команды используют образцы [raw.pixls.us](https://raw.pixls.us/) с лицензией CC0 1.0. Интернет нужен разработчику для первоначального получения образцов. Данные из редактора туда не отправляются. Каждая проверка сверяет содержимое исходников с известным SHA-256.
+
+```bash
+python3 tests/pentax_mono.py "$out/pentax" --samples "$out/cc0" --download --full
+python3 tests/camera_inputs.py "$out/cc0"
+python3 tests/camera_exif.py "$out/mixed" --samples "$out/cc0"
+```
+
+При повторе первой команды можно убрать `--download`. Это настоящие PENTAX K-3 Mark III Monochrome DNG и PEF № 7081 и 7082, около 72 МиБ. В них записано 75 мм и отсутствует смещение UTC. Тест проверяет цветовые каналы результата, десять полей EXIF, пакет 3D, поле зрения и SHA-256 копий в каталоге. Флаг `--full` включает полный размер, по умолчанию используется длинная сторона 1536 px. Вариант с 77 мм и парой снимков проверяется в `monochrome.py`.
+
+Вторая команда загружает 11 образцов из `cameras.json`. Третья импортирует их в один каталог, повторно открывает его и сравнивает доступные теги в JPEG через ExifTool. Для дополнительной проверки [Ricoh GR III, образец 3115](https://raw.pixls.us/getfile.php/3115/nice/Ricoh%20-%20GR%20III%20-%2014bit%20%283%3A2%29.DNG) сохраните файл под именем `3115.DNG` и добавьте к последней команде `--ricoh путь/3115.DNG`. Этот образец цветной и относится к предыдущей модели камеры.
 
 Для автономной версии используется `python3 tests/portable_field.py путь/AirFrames.html ../af-offline`. Добавьте `--previous путь/старый.html` для миграции на том же адресе. При запрете `file://` опция `--document` передаёт единственный локальный документ через Playwright. Сеть отключена в обоих вариантах.
 

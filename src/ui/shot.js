@@ -12,7 +12,8 @@ const section=(label,rows)=>'<section><h3>'+label+'</h3><dl class="metadata">'+r
   '<dt>'+escape(name)+'</dt><dd>'+escape(v)+'</dd>').join('')+'</dl></section>';
 const cancel=()=>button('close-dialog','','Отмена','secondary');
 const safeValue=(id,values)=>values.includes(id)?id:values[0];
-const sourceNames={exif:'EXIF',apex:'расчёт APEX',libraw:'LibRaw',manual:'вручную',profile:'профиль',xmp:'XMP'};
+const sourceNames={exif:'EXIF','embedded-exif':'EXIF превью',rw2:'заголовок RW2',
+  apex:'расчёт APEX',libraw:'LibRaw',manual:'вручную',profile:'профиль',xmp:'XMP'};
 function cameras(survey){
   const groups=new Map();
   for(const p of survey.ready()){
@@ -188,7 +189,7 @@ export function photoInfo(survey,p){
   const inGroup=survey.app.byId(p.association?.referencePhotoId);
   const source=gps?.source==='gpx-interpolated'?'≈ GPX · интерполяция'+(gps.gapSeconds!=null?' за '+fmt(gps.gapSeconds,' с'):' из EXIF'):
     gps?.source==='gpx-sample'?'≈ GPX · точка трека'+(gps.via==='exif'?' из EXIF':''):
-    gps?.source==='exif'?(gps.processingMethod==='MANUAL'?'EXIF · ручная метка':'EXIF'):null;
+    gps?.source==='exif'?(gps.processingMethod==='MANUAL'?'EXIF · ручная метка':origin('gps')||'EXIF'):null;
   const body='<div class="shot-info">'+section('Файл',[
     ['Имя',p.name],['Оригинал',p.originalName||p.name],['ID',p.id],
     ['Сессия',p.sessionLabel||'Предыдущий импорт'],['Хранение',p.sourceHandle?'Связанная папка':'Копия в каталоге'],
@@ -198,7 +199,7 @@ export function photoInfo(survey,p){
   ])+section('Камера и оптика',[
     ['Камера',tagged(cameraLabel(m),'model')],['Производитель',m.make],['Объектив',tagged(m.lens,'lens')],['Марка объектива',m.lensMake],
     ['Съёмка',cameraData(m).join(' · ')],['Экспокоррекция',fmt(m.exposureBias,' EV')],
-    ['Эквивалент 35 мм',equiv?fmt(equiv,' мм')+(m.equivalent?' · EXIF':' · расчёт'):null],
+    ['Эквивалент 35 мм',equiv?fmt(equiv,' мм')+' · '+(m.equivalent?origin('equivalent')||'EXIF':'расчёт'):null],
     ['Матрица',sensor.width?fmt(sensor.width)+' × '+fmt(sensor.height,' мм')+' · '+sourceNames[sensor.source]:'Размер неизвестен'],
     ['Тип',sensor.monochrome==null?null:sensor.monochrome?'Монохромная':'Цветная'],
     ['Цифровой зум',fmt(m.digitalZoom,'×')],['Угол Г × В',h?'≈ '+fmt(h,'°')+' × '+fmt(v,'°'):'Недостаточно данных'],

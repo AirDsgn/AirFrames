@@ -202,6 +202,48 @@ export function photographicTags(e,pose={}){
   return meta;
 }
 
+// Some RW2 cameras split exposure metadata between a small RAW directory
+// and the EXIF of JpgFromRaw (IFD0 0x002e). Consult that directory only for
+// missing capture fields. Preview orientation, pixel sizes, sensor calibration
+// and pixels must never describe the developed image.
+async function supplementRW2(file,head,meta){
+  if(head.length<8)return;
+  const v=new DataView(head.buffer,head.byteOffset,head.byteLength),base=v.getUint32(4,true);
+  if(base<8||base+2>head.length)return;
+  const count=v.getUint16(base,true);
+  if(count>4096||base+2+12*count>head.length)return;
+  let preview;
+  for(let i=0;i<count;i++){
+    const p=base+2+i*12,id=v.getUint16(p,true),type=v.getUint16(p+2,true),size=v.getUint32(p+4,true);
+    if(id===0x17&&type===3&&size===1&&!meta.iso){
+      const iso=v.getUint16(p+8,true);
+      if(iso&&iso<65535){meta.iso=iso;meta.sources.iso='rw2';}
+    }
+    if(id===0x2e&&type===7&&size>=12){
+      const at=v.getUint32(p+8,true);
+      if(at>=base+2+12*count&&at+size<=file.size)preview=file.slice(at,at+size);
+    }
+  }
+  if(!preview)return;
+  const magic=await bytes(preview,0,2);
+  if(magic[0]!==255||magic[1]!==216)return;
+  const extra=photographicTags(await parse(preview,options)||{});
+  if(meta.model&&extra.model&&meta.model!==extra.model)return;
+  if(meta.clock&&extra.clock&&meta.clock.wall!==extra.clock.wall)return;
+  for(const key of ['make','model','lensMake','lens','lensInfo','focal','equivalent','iso','exposure',
+    'aperture','exposureBias','digitalZoom','program','metering','mode','whiteBalance','flash','pitch',
+    'azimuth','gps']){
+    if(meta[key]!=null||extra[key]==null)continue;
+    meta[key]=extra[key];meta.sources[key]=extra.sources[key]==='apex'?'apex':'embedded-exif';
+    if(key==='azimuth')meta.azimuthRef=extra.azimuthRef;
+    if(key==='gps')meta.gps.via='embedded-exif';
+  }
+  if(extra.clock&&!meta.clock){
+    for(const key of ['clock','date','captureTimeOriginal','subSeconds','utcOffset'])meta[key]=extra[key];
+    meta.sources.clock='embedded-exif';
+  }
+}
+
 export async function readMetadata(file){
   let head,tags={},pose={};
   try{
@@ -212,7 +254,12 @@ export async function readMetadata(file){
     // exifr also accepts a plain byte buffer when the source is not seekable.
     if(head?.length)try{tags=await parse(head,options)||{};}catch{}
   }
-  return photographicTags(tags,pose);
+  const meta=photographicTags(tags,pose);
+  if(head&&ascii(head,0,4)==='IIU\0'){
+    try{await supplementRW2(file,head,meta);}
+    catch{ /* A damaged optional preview must not discard the primary EXIF. */ }
+  }
+  return meta;
 }
 
 // Merge only metadata. A new EXIF parser must never undo a saved color transform.

@@ -29,6 +29,17 @@ def canon(tiff):
         box(b'moov',box(b'uuid',bytes(16)+box(b'CMT1',ifd0)+box(b'CMT2',sub[34665])+box(b'CMT4',sub[34853]))))
 
 
+def panasonic(jpeg,model=b'RICOH GR IV Monochrome\0',truncate=False):
+    # The only image in the container is a tagged preview. Read exposure
+    # metadata from it, keeping IFD0's conflicting ISO and orientation.
+    entries=[(0x17,3,1,640),(0x2e,7,len(jpeg),256),(272,2,len(model),128),(274,3,1,8)]
+    file=bytearray(b'IIU\0'+struct.pack('<I',24)+bytes(16)+struct.pack('<H',len(entries)))
+    for values in entries:
+        file.extend(struct.pack('<HHII',*values))
+    file=file.ljust(128,b'\0')+model
+    return file.ljust(256,b'\0')+(jpeg[:-20] if truncate else jpeg)
+
+
 def samples(root):
     tif = (root/'Photo.tif').read_bytes()
     jpeg = (root/'W-001.jpg').read_bytes()
@@ -37,6 +48,8 @@ def samples(root):
     assert tif[:2] == b'II' and payload[:2] == b'MM'
     files = {'ORF.ORF':b'IIRO'+tif[4:], 'ORS.ORF':b'IIRS'+tif[4:],
              'Big.ORF':b'MMOR'+payload[4:], 'Lumix.RW2':b'IIU\0'+tif[4:],
+             'Split.RW2':panasonic(jpeg),'Short.RW2':panasonic(jpeg,truncate=True),
+             'Mismatch.RW2':panasonic(jpeg,b'Another camera\0'),
              'Test.PEF':payload, 'IFDs.CR3':canon(payload),
              'X.RAF':b'FUJIFILMCCD-'+bytes(72)+struct.pack('>II',96,len(jpeg))+bytes(4)+jpeg,
              'Bad.CR3':struct.pack('>I',1)+b'ftypcrx '+bytes(4),
@@ -59,6 +72,15 @@ def check(p,root):
     }""")
     for name,r in results.items():
         assert 'DO-NOT-COPY' not in str(r) and 'private note' not in str(r)
+        if name in ('Split.RW2','Short.RW2','Mismatch.RW2'):
+            assert r['iso']==640 and r['sources']['iso']=='rw2' and r['sourceOrientation']==8
+            assert not any(k in r for k in ('exifWidth','width','height','planeSize'))
+            if name=='Split.RW2':
+                assert r['focal']==18.3 and r['equivalent']==28 and r['sources']['equivalent']=='embedded-exif'
+                assert r['clock']['fraction']=='008' and r['gps']['via']=='embedded-exif'
+            else:
+                assert not any(k in r for k in ('focal','equivalent','gps','clock'))
+            continue
         if name in ('Bad.CR3','Small.ARW','Empty.jpg'):
             assert not any(r.get(k) for k in ('model','date','gps')), (name,r)
             continue
