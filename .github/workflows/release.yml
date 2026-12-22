@@ -192,20 +192,7 @@ jobs:
           python tests/verify_pe.py dist --desktop
       - name: Check WebView2 Runtime
         shell: pwsh
-        run: |
-          $runtime = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
-          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
-            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
-            $sig = Get-AuthenticodeSignature $setup
-            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-              throw "Could not authenticate WebView2 installer"
-            }
-            $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
-            if ($install.ExitCode -ne 0 -and !(Test-Path "$runtime\*\msedgewebview2.exe")) {
-              throw "WebView2 install failed"
-            }
-          }
+        run: ./tests/ensure_webview.ps1
       - name: Test a native WebView2 window and the bundled FFmpeg
         shell: python
         run: |
@@ -234,6 +221,73 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  verify-arm64:
+    # Run the exact archives produced by the x64 build jobs on ARM machines.
+    # The optional check has no release permissions and never publishes.
+    if: github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[arm-check]')
+    needs: [build, build-desktop]
+    name: Run packaged ARM64 apps · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            artifact: release-windows-latest
+          - os: ubuntu-24.04-arm
+            artifact: release-ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: packages
+      - name: Run Linux Web / Localhost on ARM64
+        if: runner.os == 'Linux'
+        working-directory: packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sha256sum AirFrames-Linux-ARM64.tar.gz
+          tar -xzf AirFrames-Linux-ARM64.tar.gz
+          ./AirFrames/AirFrames --check
+      - uses: actions/download-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: release-desktop
+          path: packages
+      - name: Run Windows Web, WebView2 EXIF and FFmpeg on ARM64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
+            throw 'Expected an ARM64 operating system.'
+          }
+          ./tests/ensure_webview.ps1
+          foreach ($zip in 'AirFrames-Windows-ARM64.zip', 'AirFrames-Windows-Desktop-ARM64.zip') {
+            $file = Join-Path 'packages' $zip
+            Write-Host "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()) $zip"
+            Expand-Archive -LiteralPath $file -DestinationPath packages
+          }
+          function Invoke-AirFramesCheck([string]$app, [string]$argument) {
+            $exe = (Resolve-Path (Join-Path 'packages' "$app/AirFrames.exe")).Path
+            $p = [System.Diagnostics.Process]::Start($exe, $argument)
+            if (!$p.WaitForExit(180000)) {
+              $p.Kill()
+              throw "$app $argument timed out."
+            }
+            if ($p.ExitCode -ne 0) { throw "$app $argument exited with $($p.ExitCode)." }
+            $p.Dispose()
+            Write-Host "PASS $app $argument on ARM64"
+          }
+          Invoke-AirFramesCheck 'AirFrames' '--check'
+          Invoke-AirFramesCheck 'AirFrames Desktop' '--window-check'
+          Invoke-AirFramesCheck 'AirFrames Desktop' '--benchmark'
 
   publish:
     needs: [build, build-desktop]
