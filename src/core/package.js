@@ -119,6 +119,7 @@ export async function writePackage(owner,photos,context,settings,handle,progress
         out=await owner.pool.run('export',payload,{oninfo:e=>{
           if(e.phase==='tiles')progress(weight*(i+.95*e.fraction)/items.length,'Проявка · '+job.name);
         }});
+        if(out.decoded)p.meta=out.decoded;
         signal.throwIfAborted();
         job.path=await destination.put(job.path,out.blob,out.crc,job.reserved);
         job.name=job.path.slice(job.folder.length);

@@ -215,6 +215,6 @@ export class SaveQueue {
 export const newProject=name=>({id:crypto.randomUUID(),name,created:Date.now(),modified:Date.now(),count:0,
   view:{x:0,y:0,z:1,fit:true},cover:null,pinned:false});
 export const cleanPhoto=p=>{
-  const {file,pending,error,live,...saved}=p;
+  const {file,pending,error,live,sourceHandle,processing,draft,...saved}=p;
   return saved;
 };

@@ -216,7 +216,7 @@ export function photoInfo(survey,p){
   ])+section('Проявка',[
     ['Формат',m.format+(m.bits?' · '+m.bits+' бит':'')],['Декодер',m.codec],['Сенсор',m.sensorW&&m.sensorW+' × '+m.sensorH],
     ['Сжатие RAW',m.rawLoader==='sony_arw6_load_raw()'?'Sony ARW 6':m.rawLoader==='sony_ljpeg_load_raw()'?'Sony Lossless JPEG':null],
-    ['Уровни сенсора',m.white?m.black+' – '+m.white:null],['Баланс камеры',m.raw&&m.kelvin?'≈ '+m.kelvin+' K':null],
+    ['Уровни сенсора',m.white?m.black+' – '+m.white:null],['Баланс камеры',m.raw&&!m.previewOnly&&m.kelvin?'≈ '+m.kelvin+' K':null],
     ['Профиль ICC',m.iccMode==='chrm'?'PNG · первичные цвета cHRM':m.iccMode==='unreadable'?'Профиль не читается · принят sRGB':m.icc?(m.profile||'Встроенный')+
       (m.iccMode==='matrix'?' · матрица и TRC':m.iccMode==='browser'?' · браузер':' · Little CMS'):null],['Рабочее пространство','Линейное Rec.709 · D65 · RGBA32F']
   ])+'</div>';

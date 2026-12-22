@@ -196,6 +196,7 @@ export class Exporter {
           } else if(archive)archive.add(names[i],res.blob,res.crc,i);
           else download(names[i],res.blob);
         }
+        if(res.decoded)input.meta=res.decoded;
         results[i]={name:names[i],width:res.w,height:res.h,size:res.size,crop:res.crop,focus:res.focus,
           gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
         this.completed++;parts.delete(i);update();

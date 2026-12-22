@@ -2,6 +2,8 @@ import {$,escape,button,icon,plural,bindDrag,popup,item,separator,closePopup,dis
 import {sizeOf} from '../engine/geometry.js';
 import {clamp} from '../core/settings.js';
 import {stars} from './detail.js';
+import {inlineName} from './rename.js';
+import {BoardWindow} from './board-window.js';
 
 const modifier=e=>e.ctrlKey||e.metaKey||e.shiftKey;
 const icons={select:'mouse-pointer-2',hand:'hand',align:'grid-2x2',center:'scan',add:'image-plus'};
@@ -20,12 +22,12 @@ function cardControls(p){
     button('frame-collection','folder-plus','В коллекцию','frame-folder','data-hint="В коллекцию" aria-haspopup="dialog"',15)+'</div>';
 }
 const captionHeight=prefs=>prefs.cardTools?prefs.names?55:34:prefs.names?34:0;
-import {inlineName} from './rename.js';
 export class Board {
   constructor(app) {
     this.app=app;
     this.root=$('#board');this.world=$('#world');this.paper=$('#paper');this.box=$('#marquee');
     this.nodes=new Map();this.urls=disposableURLs();this.visible=new Set();
+    this.window=new BoardWindow(this);
     this.filter=emptyFilter();this.hand=false;this.pointers=new Map();
     this.ctrl=false;
     this.observer=new IntersectionObserver(entries=>{
@@ -61,7 +63,7 @@ export class Board {
     this.root.addEventListener('contextmenu',e=>{
       if(e.target.closest('button')) return;
       e.preventDefault();
-      const id=e.target.closest('.photo-card')?.dataset.id;
+      const id=(e.target.closest('.photo-card')||this.window.hit(e))?.dataset.id;
       if(id&&!this.app.selection.has(id)) this.app.select([id],id);
       const selected=this.app.selection.size;
       popup({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY},
@@ -77,6 +79,7 @@ export class Board {
   }
   get view(){return this.app.project?.view;}
   reset() {
+    this.window.reset();
     this.observer.disconnect();this.nodes.clear();this.visible.clear();this.urls.clear();
     this.world.replaceChildren(this.paper);this.sheet=null;this.filter=emptyFilter();this.oldSize=null;this.fitOnReturn=false;this.lastTap=null;
     this.setTool(false);
@@ -87,6 +90,7 @@ export class Board {
       (f.collection==='all'||p.collections?.includes(f.collection));
   }
   list(){return this.app.survey.ordered().filter(p=>this.matches(p));}
+  get minimumZoom(){return this.app.photos.length>1200 ? .0008 : .0125;}
   init() {
     this.reset();
     for(const p of this.app.photos) this.add(p);
@@ -98,6 +102,7 @@ export class Board {
     for(const [key,on] of [['select',!hand],['hand',hand]]) $('[data-action="board-'+key+'"]').setAttribute('aria-pressed',on);
   }
   tools() {
+    if(this.window.large||this.window.enabled){this.window.invalidate();this.draw();}
     const all=this.app.photos.length,n=this.list().length,selected=this.app.selection.size;
     const filtered=this.filter.stars||this.filter.flag!=='all'||this.filter.collection!=='all';
     const collection=this.app.project?.collections?.find(c=>c.id===this.filter.collection);
@@ -155,7 +160,9 @@ export class Board {
       });
   }
   applyFilter() {
-    for(const p of this.app.photos) this.nodes.get(p.id).hidden=!this.matches(p);
+    for(const [id,node] of this.nodes){
+      const p=this.app.byId(id);if(p)node.hidden=!this.matches(p);
+    }
     const keep=[...this.app.selection].filter(id=>this.matches(this.app.byId(id)));
     this.app.select(keep);this.tools();this.fit(false);
   }
@@ -166,7 +173,8 @@ export class Board {
     const width=Math.min(374,253*ratio);
     return {w:Math.max(22,width),image:width/ratio,h:width/ratio+captionHeight(this.app.prefs)};
   }
-  add(p) {
+  add(p,mount=false) {
+    if(!mount&&this.window.enabled){this.window.invalidate(true);return;}
     const node=document.createElement('article');
     node.className='photo-card';node.dataset.id=p.id;node.setAttribute('aria-label',p.name);
     node.innerHTML='<div class="card-image"><div class="indexing"></div></div><div class="card-title"><span class="cut" data-hint="'+escape(p.name)+'">'+escape(p.name)+'</span></div><div class="frame-controls"></div>';
@@ -176,11 +184,13 @@ export class Board {
       if(!p.pending&&!this.hand&&!this.space){e.preventDefault();e.stopPropagation();this.rename(p);}
     };
     this.nodes.set(p.id,node);this.world.append(node);this.observer.observe(node);
-    this.update(p);
+    this.update(p,true);
     return node;
   }
-  update(p) {
-    const node=this.nodes.get(p.id);if(!node) return;
+  update(p,mount=false) {
+    if(!mount&&this.window.enabled)this.window.invalidate(true);
+    const node=this.nodes.get(p.id);
+    if(!node){this.app.rail.update(p);return;}
     const title=$('.card-title .cut',node);
     if(title.textContent!==p.name){
       title.textContent=p.name;
@@ -360,7 +370,7 @@ export class Board {
     const top=Math.min(compact?55:68,h*.24),bottom=compact?62:92;
     const avail=h-top-bottom;
     const cap=selected?3.6:list.length===1?1.82:1.42;
-    const z=clamp(Math.min((w-2*edge)/r.w,avail/r.h,cap),.0125,4);
+    const z=clamp(Math.min((w-2*edge)/r.w,avail/r.h,cap),this.minimumZoom,4);
     Object.assign(this.view,{z,x:(w-r.w*z)/2-r.x*z,y:top+(avail-r.h*z)/2-r.y*z,fit:!selected});
     this.draw();this.saveCamera();
   }
@@ -417,6 +427,7 @@ export class Board {
       if(!this.view) return;
       const {x,y,z}=this.view;
       this.paperBounds(x,y,z);
+      this.window.refresh(x,y,z);
       this.world.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+z+')';
       if(this.world.classList.contains('mini')!==(z<.48)){
         this.world.classList.toggle('mini',z<.48);
@@ -430,7 +441,7 @@ export class Board {
         const label=(z<.1?Math.round(z*10000)/100:Math.round(z*100)).toString().replace('.',',')+'%';
         const output=$('#zoomValue');
         if(output.textContent!==label)output.textContent=label;
-        $('#boardZoom [data-action=minus]').disabled=z<=.0125;
+        $('#boardZoom [data-action=minus]').disabled=z<=this.minimumZoom;
         $('#boardZoom [data-action=plus]').disabled=z>=4;
         if(!this.unitScale||Math.abs(z/this.unitScale-1)>.16){
           this.world.style.setProperty('--unit',1/z+'px');
@@ -440,7 +451,7 @@ export class Board {
     });
   }
   zoom(z,x=this.root.clientWidth/2,y=this.root.clientHeight/2) {
-    const v=this.view, next=clamp(z,.0125,4),factor=next/v.z;
+    const v=this.view, next=clamp(z,this.minimumZoom,4),factor=next/v.z;
     Object.assign(v,{z:next,x:x-(x-v.x)*factor,y:y-(y-v.y)*factor,fit:false});
     this.draw();this.saveCamera();
     clearTimeout(this.sharpTimer);
@@ -469,13 +480,13 @@ export class Board {
     this.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(!this.pinch||this.pointers.size!==2) return;
     const {c,v}=this.pinch,next=this.touchPoints();
-    const z=clamp(v.z*next.d/c.d,.0125,4);
+    const z=clamp(v.z*next.d/c.d,this.minimumZoom,4);
     Object.assign(this.view,{x:next.x+(v.x-c.x)*z/v.z,y:next.y+(v.y-c.y)*z/v.z,z,fit:false});
     this.draw();this.saveCamera();
   }
   rename(p) {
     if(!p||p.pending||this.app.page!=='board')return;
-    const node=this.nodes.get(p.id);
+    const node=this.nodes.get(p.id)||(this.window.large&&this.add(p,true));
     if(!node||node.hidden)return;
     const caption=$('.card-title .cut',node);
     const row=this.app.rail.rows.get(p.id)?.querySelector('.cat-label .cut');
@@ -504,7 +515,7 @@ export class Board {
         this.pinch={c:this.touchPoints(),v:{...this.view}};this.box.hidden=true;return;
       }
     }
-    const target=e.target.closest('.photo-card');
+    const target=e.target.closest('.photo-card')||this.window.hit(e);
     const app=this.app,id=target?.dataset.id,p=id&&app.byId(id);
     const tap=this.lastTap;
     if(tap&&id===tap.id&&!modifier(e)&&!this.hand&&!this.space&&!app.picking&&e.button===0&&tap.id===app.activeId&&
@@ -557,8 +568,9 @@ export class Board {
         for(const a of group) {
           a.f.x=a.x+dx/this.view.z;a.f.y=a.y+dy/this.view.z;
           const n=this.nodes.get(a.f.id);
-          n.style.left=a.f.x+'px';n.style.top=a.f.y+'px';
+          if(n){n.style.left=a.f.x+'px';n.style.top=a.f.y+'px';}
         }
+        this.window.invalidate(true);
       },()=>{
         if(moved) {
           app.record(group.map(a=>({id:a.f.id,before:{x:a.x,y:a.y},after:{x:a.f.x,y:a.f.y}})),'Переместить');
@@ -587,7 +599,7 @@ export class Board {
         if(f.pending) continue;
         const d=this.dimensions(f);
         if((f.x+d.w)*v.z+v.x>left&&f.x*v.z+v.x<right&&(f.y+d.h)*v.z+v.y>top&&f.y*v.z+v.y<bottom) chosen.add(f.id);
-        this.nodes.get(f.id).classList.toggle('selected',chosen.has(f.id));
+        this.nodes.get(f.id)?.classList.toggle('selected',chosen.has(f.id));
       }
     },()=>{
       this.box.hidden=true;

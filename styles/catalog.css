@@ -30,7 +30,7 @@
 .cat-search {display:flex;align-items:center;gap:4px;margin:1px 12px 6px}
 .cat-search #findPhoto {padding:5px 8px;min-height:30px}
 .cat-search .iconbtn {width:24px;height:24px}
-#catList {padding-bottom:8px;min-height:0}
+#catList {padding-bottom:8px;min-height:0;overflow-anchor:none}
 .cat-photo {border:1px solid transparent;width:100%;display:flex;align-items:center;gap:10px;padding:7px;margin-bottom:3px;text-align:left;border-radius:9px}
 .cat-photo.current {border-color:#5b84a66e}
 .cat-label {flex:1;min-width:0}

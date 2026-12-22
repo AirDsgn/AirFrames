@@ -28,6 +28,7 @@ export function photoRecord(p,out,ctx){
   const g=geometryFor(showCamera?m:{width:m.width,height:m.height,sourceOrientation:m.sourceOrientation,orientation:m.orientation},
     out.crop,showCamera?project:{},{w:out.width,h:out.height});
   const geo=g.geometry;
+  geo.source=m.previewOnly?'embedded-exif':'decoder';
   const link=membership.get(p.id);
   const sources={};
   if(showCamera){

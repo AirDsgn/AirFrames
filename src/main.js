@@ -2,7 +2,7 @@ import {Catalog,SaveQueue,newProject,cleanPhoto} from './core/storage.js';
 import {accepts,pickFolder,dropFiles,isImage} from './core/files.js';
 import {defaults} from './core/settings.js';
 import {proxyBound} from './engine/proxies.js';
-import {preview,indexing,photoInput,parallelism,WorkerPool} from './core/pool.js';
+import {preview,indexing,photoInput,parallelism} from './core/pool.js';
 import {builtinPresets,parseXMP} from './xmp/presets.js';
 import {$,$$,icon,button,brand,escape,separator,plural,modal,dialogOpen,closeDialog,popup,closePopup,confirmAction,
   notify,explain,report,paint,item,run} from './ui/common.js';
@@ -14,6 +14,9 @@ import {Inspector} from './ui/inspector.js';
 import {Denoise} from './ui/denoise.js';
 import {Exporter} from './ui/export.js';
 import {Survey} from './ui/survey.js';
+import {LinkedFolders} from './ui/linked.js';
+import {attachSources} from './core/references.js';
+import {ingest,recoverImports} from './ui/ingest.js';
 import {settingsDialog} from './ui/copy.js';
 import {help,preferences} from './ui/preferences.js';
 import {cloud} from './ui/cloud.js';
@@ -30,7 +33,7 @@ class AirFrames {
     this.renderId=0;this.viewEpoch=0;this.errorLog=[];
     this.db=new Catalog();
     this.db.onblocked=()=>notify('Закройте другие вкладки AirFrames для обновления каталога.','info',14000);
-    this.survey=new Survey(this);
+    this.survey=new Survey(this);this.linked=new LinkedFolders(this);
     this.saves=new SaveQueue(this.db,(state,message)=>this.saveState(state,message));
     this.home=new Home(this);this.board=new Board(this);this.detail=new Detail(this);this.rail=new ProjectRail(this);
     this.inspector=new Inspector(this);this.denoise=new Denoise(this);this.exporter=new Exporter(this);
@@ -102,10 +105,12 @@ class AirFrames {
     this.home.stopCover(project.id);
     await this.saves.flush();
     this.home.urls.clear();
-    const [photos,history,routes,folders]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
-      this.db.related('routes',project.id),this.db.related('folders',project.id)]);
+    const [photos,history,routes,folders,pending]=await Promise.all([this.db.list(project.id),this.db.get('history',project.id),
+      this.db.related('routes',project.id),this.db.related('folders',project.id),this.db.related('ingest',project.id)]);
     this.project=project;
+    attachSources(photos,folders);
     this.survey.enter(routes,folders);
+    project.count=photos.length;
     this.photos=photos.sort((a,b)=>a.order-b.order);
     this.index=new Map(this.photos.map(p=>[p.id,p]));
     this.history=history||{id:project.id,past:[],future:[]};
@@ -114,6 +119,7 @@ class AirFrames {
     for(const p of photos)if(p.thumbRevision!==p.revision) this.dirtyThumbs.add(p.id);
     this.runThumbnails();
     window.history.replaceState(null,'','#project/'+project.id);
+    if(pending.length)await recoverImports(this,pending);
     run(()=>this.survey.refresh(photos,true));
   }
   async goHome(){
@@ -278,6 +284,17 @@ class AirFrames {
         }
       },360);
       preview.run('render',payload,{key:'view',priority:6,oninfo:info=>{
+        if(info.phase==='camera'&&p.meta.previewOnly&&this.byId(p.id)===p){
+          const before=p.meta;
+          p.meta=info.meta;
+          if(p.state.Temperature===before.kelvin)p.state={...p.state,Temperature:p.meta.kelvin};
+          this.survey.invalidate();this.board.update(p);
+          this.queueThumb(p);this.storePhotos([p]);
+          if(p===this.active){
+            if(!this.inspector.cropDraft)this.inspector.show(false);
+            if(detail&&(before.width!==p.meta.width||before.height!==p.meta.height))this.detail.layout();
+          }
+        }
         if(info.phase==='inference'&&revision===this.renderId){
           busy.hidden=false;busy.innerHTML=icon('loader-circle',16,'spinner')+'Тайл '+info.index+' из '+info.total;
         }
@@ -427,9 +444,13 @@ class AirFrames {
     },450));
   }
   runThumbnails() {
-    if(!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size) return;
-    const queued=[...this.dirtyThumbs].sort((a,b)=>Number(this.board.visible.has(b))-Number(this.board.visible.has(a)));
-    for(const id of queued){
+    if(!this.project||this.exporter.busy||!this.dirtyThumbs.size||this.imports.size||this.pendingThumbs.size>=parallelism) return;
+    const that=this;
+    function* queue(){
+      for(const id of that.board.visible)if(that.dirtyThumbs.has(id))yield id;
+      yield* that.dirtyThumbs;
+    }
+    for(const id of queue()){
       if(this.pendingThumbs.size>=parallelism)break;
       const p=this.byId(id);
       if(!p||p.pending||this.removing?.has(id)||this.pendingThumbs.has(id)||this.thumbTimers.has(id))continue;
@@ -437,9 +458,9 @@ class AirFrames {
       this.pendingThumbs.set(id,p);
       const selected=p===this.active&&this.activeInView;
       const job=selected?preview:indexing;
-      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb})=>{
+      job.run(selected?'cover':'thumbnail',photoInput(p),{priority:-2,key:'thumb-'+id}).then(({thumb,tile})=>{
         if(this.byId(id)!==p||p.revision!==revision||this.removing?.has(id))return;
-        p.thumb=thumb;p.thumbRevision=revision;
+        p.thumb=thumb;p.tile=tile;p.thumbRevision=revision;
         this.dirtyThumbs.delete(id);
         this.board.update(p);this.storePhotos([p]);
         if(p===this.photos[0]) this.projectStats();
@@ -496,6 +517,7 @@ class AirFrames {
           clearTimeout(this.thumbTimers.get(id));this.thumbTimers.delete(id);
           indexing.cancelPending('thumb-'+id);preview.cancelPending('thumb-'+id);
         }
+        this.board.window.invalidate(true);
         this.board.tools();this.board.fit(false);this.headerState();
       } finally {
         this.removing=null;
@@ -537,7 +559,7 @@ class AirFrames {
       return;
     }
   }
-  async addFiles(files,folderName) {
+  async addFiles(files,folderName,options={}) {
     const xmp=files.filter(file=>/\.xmp$/i.test(file.name));
     if(xmp.length) await this.importXmp(xmp);
     const images=files.filter(isImage);
@@ -546,126 +568,7 @@ class AirFrames {
     if(!this.project) await this.createProject(folderName||'Серия '+(this.projects.length+1));
     if(tracks.length)await this.survey.importTracks(tracks,!images.length);
     if(!images.length)return;
-    if(this.page==='detail') this.exitDetail();
-    this.board.clearFilter();
-    this.select([]);
-    const project=this.project,id=crypto.randomUUID(),order=this.photos.reduce((n,p)=>Math.max(n,p.order+1),0);
-    const sessionLabel=[folderName,new Date().toLocaleString('ru')].filter(Boolean).join(' · ');
-    const added=images.map((file,i)=>({
-      sessionId:id,sessionLabel,originalName:file.name,
-      id:crypto.randomUUID(),project:project.id,name:file.name,order:order+i,pending:true,revision:0,
-      x:0,y:0,thumbRevision:0,rating:0,flag:0,collections:[],meta:null,state:defaults()
-    }));
-    const job={id,title:'Импорт',total:added.length,done:0,progress:0,cancelled:false,errors:[]};
-    this.imports.set(id,job);
-    this.survey.invalidate();
-    const previous=this.photos.length?this.board.importBounds(this.photos):null;
-    for(const p of added){
-      this.index.set(p.id,p);this.photos.push(p);this.board.add(p);
-    }
-    const arrange=()=>{
-      if(!previous) this.board.align(false);
-      else {
-        const cols=Math.max(1,Math.ceil(Math.sqrt(added.length)));
-        for(let i=0;i<added.length;i++){
-          const p=added[i];if(!this.byId(p.id))continue;
-          p.x=previous.x+(i%cols)*397;p.y=previous.y+previous.h+28+Math.floor(i/cols)*331;
-          this.board.update(p);
-        }
-        this.board.fit(false);
-      }
-    };
-    arrange();this.board.tools();this.headerState();this.showJobs();this.saveState('writing');
-    const queue=added.map((_,i)=>i);
-    let cursor=0;
-    job.promote=id=>{
-      const i=added.findIndex(p=>p.id===id);
-      if(i<0)return false;
-      const at=queue.indexOf(i,cursor);
-      if(at>cursor)queue.splice(cursor,0,...queue.splice(at,1));
-      return true;
-    };
-    const drafts=new WorkerPool(1,'Миниатюры');
-    const previewCards=async()=>{
-      for(let i=0;i<added.length&&!job.cancelled;i++){
-        const p=added[i],file=images[i];
-        if(!p.pending||p.thumb||!this.byId(p.id)||/\.(tiff?|png)$/i.test(file.name))continue;
-        if(i<parallelism&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
-        // A missing embedded thumbnail leaves the full decoder in charge.
-        const draft=await drafts.run('contact',{file}).catch(()=>null);
-        if(!draft?.cover||job.cancelled||!p.pending||p.thumb||!this.byId(p.id))continue;
-        p.thumb=draft.cover;
-        p.draft={w:draft.w||3,h:draft.h||2,embedded:draft.embedded};
-        this.board.update(p);
-      }
-    };
-    const pendingCards=previewCards();
-    // Allow the first board frame to reach the compositor before full-size
-    // uploads start competing for the graphics queue. Hidden tabs can import.
-    if(added.length>parallelism&&!document.hidden) await new Promise(resolve=>{
-      const timer=setTimeout(resolve,60);
-      requestAnimationFrame(()=>{clearTimeout(timer);resolve();});
-    });
-    const process=async()=>{
-      while(cursor<added.length){
-        const i=queue[cursor++],p=added[i],file=images[i];
-        try {
-          if(job.cancelled) throw new DOMException('Остановлено','AbortError');
-          p.processing=true;this.board.update(p);
-          const write=this.db.store(p.id,file);
-          const task=indexing.run('index',{id:p.id,file,name:file.name,embeddedSize:p.draft?.embedded?p.thumb?.size:0},{priority:5,key:undefined,oninfo:info=>{
-            if(!this.byId(p.id))return;
-            if(info.cover){p.thumb=info.cover;this.board.update(p);}
-            if(info.phase==='rows'&&p.pending)this.board.progress(p.id,info.rows,info.height);
-          }});
-          // Both writes must finish before cleanup, including on quota/decoder errors.
-          const [original,indexed]=await Promise.allSettled([write,task]);
-          if(original.status==='rejected')throw original.reason;
-          if(indexed.status==='rejected')throw indexed.reason;
-          const result=indexed.value;
-          if(job.cancelled) throw new DOMException('Остановлено','AbortError');
-          delete p.draft;delete p.processing;
-          Object.assign(p,result,{pending:false});
-          this.survey.invalidate();
-          this.board.update(p);
-          this.storePhotos([p]);
-          this.projectStats();
-          if(this.pendingFocus?.id===p.id){
-            const {detail}=this.pendingFocus;
-            this.select([p.id],p.id);
-            if(detail)this.openDetail(p.id);
-            else if(!this.board.visible.has(p.id))this.board.fit();
-          }
-        } catch(error) {
-          if(this.pendingFocus?.id===p.id)this.pendingFocus=null;
-          if(error.name!=='AbortError')job.errors.push(file.name+' · '+explain(error));
-          this.index.delete(p.id);this.photos=this.photos.filter(x=>x!==p);
-          this.board.remove(p.id);
-          await this.db.removePhotoFiles([p.id]).catch(()=>{});
-        } finally {
-          job.done++;job.progress=job.done/job.total;
-          this.showJobs();this.headerState();
-        }
-      }
-    };
-    await Promise.all(Array.from({length:Math.min(parallelism,added.length)},process));
-    drafts.close();
-    await pendingCards;
-    this.imports.delete(id);
-    this.survey.invalidate();
-    if(this.page==='detail')this.detail.film();
-    if(project!==this.project)return;
-    // On a visible board the user may already be editing an indexed photo.
-    // The initial slots fit any orientation: do not move them on completion.
-    if(this.project.view.fit&&(!this.active||this.page==='detail'))arrange();
-    this.storePhotos(added.filter(p=>this.byId(p.id)));
-    this.board.tools();this.projectStats();this.headerState();this.showJobs();
-    this.runThumbnails();
-    await this.saves.flush();
-    if(job.errors.length){
-      this.errorLog.push(...job.errors);
-      modal({title:'Не удалось импортировать · '+job.errors.length,body:'<div class="modal-copy column">'+job.errors.map(e=>'<p>'+escape(e)+'</p>').join('')+'</div>',footer:button('close-dialog','','Закрыть','secondary')});
-    } else notify(job.cancelled?'Импорт остановлен':'Добавлено · '+plural(added.length),'success',2100);
+    return ingest(this,images,folderName,options);
   }
   async importXmp(files) {
     let count=0;
@@ -732,6 +635,7 @@ class AirFrames {
       case 'stop-export':return this.exporter.cancel();
     }
     if(this.page==='home')return this.home.action(key,target);
+    if(key==='linked-folder')return this.linked.pick();
     if(key.startsWith('survey-'))return this.survey.action(key.slice(7),target);
     if(key.startsWith('rail-'))return this.rail.action(key.slice(5),target);
     if(key.startsWith('frame-'))return this.board.cardAction(key.slice(6),target);
@@ -754,7 +658,7 @@ class AirFrames {
         '<hr>'+item('home','layout-dashboard','Мои проекты'));
       case 'rename':return this.home.rename(this.project);
       case 'import-menu':return popup(target,item('add-files','image-plus','Добавить фотографии','Ctrl O')+
-        item('add-folder','folder-plus','Добавить папку')+'<hr>'+item('survey-import','route','Импорт GPX')+item('import-xmp','file-up','Импорт XMP'));
+        item('add-folder','folder-plus','Добавить папку')+this.linked.menu()+'<hr>'+item('survey-import','route','Импорт GPX')+item('import-xmp','file-up','Импорт XMP'));
       case 'copy':this.commit();return settingsDialog(this);
       case 'paste':this.commit();return settingsDialog(this,true);
       case 'web-export':case 'full-export':

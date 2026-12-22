@@ -102,9 +102,10 @@ export class Survey {
       while(!job.cancelled&&index<photos.length){
         const photo=photos[index++];
         try{
-          const meta=await indexing.run('metadata',photoInput(photo),{priority:-2});
+          const {meta,tile}=await indexing.run('metadata',{...photoInput(photo),thumb:photo.tile?null:photo.thumb},{priority:-2});
           if(job.cancelled||project!==app.project||!app.byId(photo.id))return;
           photo.meta=refreshMetadata(photo.meta,meta);
+          if(tile)photo.tile=tile;
           app.storePhotos([photo]);
         }catch(err){failed++;first||=explain(err);}
         job.done++;job.progress=job.done/job.total;

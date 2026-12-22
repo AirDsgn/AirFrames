@@ -25,6 +25,8 @@
 #paper {position:absolute;pointer-events:none;background:var(--bg) radial-gradient(circle,#383838 var(--dot),transparent var(--fade));z-index:-1}
 #paper.no-dots {background-image:none}
 #world {position:absolute;top:0;left:0;transform-origin:0 0;will-change:transform}
+.board-atlas {position:absolute;pointer-events:none;max-width:none}
+#filmstrip {overflow-anchor:none}
 .photo-card {position:absolute;background:var(--panel);border-radius:10px;box-shadow:0 0 0 1px #ffffff24,0 5px 14px #0002;overflow:clip;cursor:default}
 .photo-card:hover {box-shadow:0 0 0 1px #ffffff5c,0 5px 17px #0003}
 .photo-card.selected {box-shadow:0 0 0 calc(2 * var(--unit)) var(--lit),0 6px 17px #0003}

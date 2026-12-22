@@ -54,10 +54,20 @@ export class ProjectRail {
       }
     };
     $('#findPhoto').oninput=()=>this.list();
+    const catalog=$('#catList');
+    catalog.onscroll=()=>{
+      if(this.listed?.length>120&&!this.frame)this.frame=requestAnimationFrame(()=>{
+        this.frame=null;
+        if(catalog.isConnected&&this.shown)this.renderRows(catalog);
+      });
+    };
+    this.resize=new ResizeObserver(()=>{if(this.listed?.length>120&&this.shown)this.renderRows(catalog);});
+    this.resize.observe(catalog);
     $('#findPhoto').onkeydown=e=>{if(e.key==='Escape') {e.stopPropagation();this.search();}};
     this.layout();
   }
   reset(){
+    cancelAnimationFrame(this.frame);this.frame=null;this.resize?.disconnect();this.listed=null;
     this.observer.disconnect();this.urls.clear();this.visible.clear();this.rows.clear();
     this.el.replaceChildren();this.el.style.removeProperty('--split');
     this.floating=false;this.members=null;this.filters=null;
@@ -86,11 +96,17 @@ export class ProjectRail {
     if(!this.shown||!$('#filters'))return;
     const app=this.app,f=app.board.filter;
     const all=app.photos,collections=app.project.collections||[];
+    const counts=new Map();let good=0,bad=0;
+    for(const p of all){
+      if(p.flag===1)good++;
+      else if(p.flag===-1)bad++;
+      for(const id of p.collections)counts.set(id,(counts.get(id)||0)+1);
+    }
     const groups=[
       ['all','images','Все кадры',all.length],
-      ['yes','flag','Отобранные',all.filter(p=>p.flag===1).length],
-      ['no','flag-off','Отклонённые',all.filter(p=>p.flag===-1).length],
-      ...collections.map(c=>[c.id,'folder',c.name,all.filter(p=>p.collections.includes(c.id)).length,true])
+      ['yes','flag','Отобранные',good],
+      ['no','flag-off','Отклонённые',bad],
+      ...collections.map(c=>[c.id,'folder',c.name,counts.get(c.id)||0,true])
     ];
     const chosen=f.collection!=='all'?f.collection:f.flag==='1'?'yes':f.flag==='-1'?'no':f.flag==='all'&&!f.stars?'all':'';
     const key=JSON.stringify([chosen,groups]);
@@ -114,10 +130,21 @@ export class ProjectRail {
     const app=this.app,el=$('#catList');
     if(!this.shown||!el)return;
     const query=$('#findPhoto').value.trim().toLowerCase();
-    const photos=app.board.list().filter(p=>p.name.toLowerCase().includes(query));
-    $('.cat-lower .cat-count').textContent=photos.length;
+    const list=app.board.list();
+    this.listed=query?list.filter(p=>p.name.toLowerCase().includes(query)):list;
+    if(this.lastQuery!==query){el.scrollTop=0;this.lastQuery=query;}
+    $('.cat-lower .cat-count').textContent=this.listed.length;
+    this.renderRows(el);
+  }
+  renderRows(el){
+    const {app,listed}=this;
+    if(!listed)return;
+    const virtual=listed.length>120,stride=55;
+    const count=virtual?Math.ceil(el.clientHeight/stride)+14:listed.length;
+    const start=virtual?Math.min(Math.max(0,listed.length-count),Math.max(0,Math.floor(el.scrollTop/stride)-7)):0;
+    const photos=virtual?listed.slice(start,start+count):listed;
     const ids=photos.map(p=>p.id);
-    const key=ids.join(',');
+    const key=listed.length+'/'+start+'/'+ids.join(',');
     if(!photos.length){
       this.clearRows();
       el.innerHTML=app.photos.length?'<div class="cat-empty">'+icon('folder-search',28)+'<strong>Нет совпадений</strong>'+
@@ -133,6 +160,12 @@ export class ProjectRail {
         this.unloadCover(id);this.observer.unobserve(row);this.rows.delete(id);
       }
       const fragment=document.createDocumentFragment();
+      const spacer=n=>{
+        if(n<=0)return;
+        const node=document.createElement('div');
+        node.style.height=(n*stride)+'px';node.setAttribute('aria-hidden','true');fragment.append(node);
+      };
+      spacer(start);
       for(const p of photos) {
         let row=this.rows.get(p.id);
         if(!row) {
@@ -145,6 +178,7 @@ export class ProjectRail {
         }
         fragment.append(row);
       }
+      spacer(listed.length-start-photos.length);
       el.replaceChildren(fragment);
     }
     for(const p of photos)this.update(p);
@@ -194,7 +228,7 @@ export class ProjectRail {
     if(app.byId(id)?.pending){app.prioritize(id,e.detail>=2);this.hideFloating();return;}
     let ids=[id];
     if(e.shiftKey&&prior){
-      const all=Array.from($('#catList').children,n=>n.dataset.photo),a=all.indexOf(prior),j=all.indexOf(id);
+      const all=this.listed.map(p=>p.id),a=all.indexOf(prior),j=all.indexOf(id);
       if(a>=0) ids=all.slice(Math.min(a,j),Math.max(a,j)+1);
     } else if(e.ctrlKey||e.metaKey) {
       const set=new Set(app.selection);
@@ -205,8 +239,8 @@ export class ProjectRail {
     if(app.activeId===id) {
       requestAnimationFrame(()=>{
         if(app.page!=='board'||app.activeId!==id)return;
-        const box=b.nodes.get(id).getBoundingClientRect(),r=b.root.getBoundingClientRect();
-        if(box.right<=r.left||box.left>=r.right||box.bottom<=r.top||box.top>=r.bottom)b.fit();
+        const box=b.nodes.get(id)?.getBoundingClientRect(),r=b.root.getBoundingClientRect();
+        if(!box||box.right<=r.left||box.left>=r.right||box.bottom<=r.top||box.top>=r.bottom)b.fit();
       });
     }
   }

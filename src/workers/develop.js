@@ -1,4 +1,5 @@
-import {contact} from '../engine/contact.js';
+import {contact,orientedPreview} from '../engine/contact.js';
+import {referencedFile} from '../core/references.js';
 import {developViewport} from '../engine/viewport.js';
 import {createRenderer} from '../engine/render.js';
 import {decode,readMetadata,embeddedPreview,rawTypes,extension} from '../engine/decode.js';
@@ -10,10 +11,10 @@ import {NeuralEngine} from '../engine/onnx.js';
 import {renderExport} from '../engine/export.js';
 import {crc32} from '../core/archive.js';
 import {writeProxy,readProxy,proxyBound} from '../engine/proxies.js';
+import {compareDetail} from '../metadata/visual.js';
+import {contactTile} from '../engine/contact-sheet.js';
 
 let renderer, originalDirectory;
-import {compareDetail} from '../metadata/visual.js';
-
 const network=new NeuralEngine();
 const lru=new Map();
 const budget=192*1024**2;
@@ -47,6 +48,7 @@ function trim(keep=new Set()) {
 }
 async function original(data) {
   if(data.file) return data.file;
+  if(data.folderId)return referencedFile(data.sourceHandle,data.sourcePath,data.meta?.size,data.sourceModified);
   originalDirectory??=await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
   return (await originalDirectory.getFileHandle(data.id)).getFile();
 }
@@ -61,6 +63,7 @@ async function prepare(data,level,signal) {
     const file=await original(data);
     signal({phase:'decoding'});
     const frame=await decode(file,data.name,{meta:data.meta});
+    if(data.meta?.previewOnly)delete frame.meta.previewOnly;
     const source=await renderer.gpu.upload(frame);
     entry.source=source;
     retained+=source.size+(source.response?.size||0);
@@ -68,6 +71,12 @@ async function prepare(data,level,signal) {
   lru.delete(data.id);
   lru.set(data.id,entry);
   const src=small&&entry.board?entry.board:entry.source;
+  if(data.meta?.previewOnly&&src?.meta&&!src.meta.previewOnly){
+    // Clock and capture metadata came from EXIF at link time. Camera WB,
+    // native active area and the raw matrix are only final after LibRaw.
+    if(data.state.Temperature===data.meta.kelvin)data.state.Temperature=src.meta.kelvin;
+    signal({phase:'camera',meta:src.meta});
+  }
   if(level==='proxy' && Math.max(src.w,src.h)<=1350) level='source';
   if(!entry[level]){
     const base=level==='mini'&&entry.proxy?entry.proxy:src;
@@ -89,6 +98,19 @@ async function thumbnail(source,state,limit=proxyBound) {
 async function indexFile(data,signal) {
   const {file,name}=data;
   const meta=await readMetadata(file);
+  const format=extension(name);
+  if(data.linked&&rawTypes.includes(format)&&meta.exifWidth>0&&meta.exifHeight>0){
+    const cover=await embeddedPreview(file);
+    const thumb=await orientedPreview(cover,meta.sourceOrientation).catch(()=>null);
+    const tile=await contactTile(thumb);
+    if(tile){
+      const turn=meta.sourceOrientation>=5;
+      Object.assign(meta,{width:turn?meta.exifHeight:meta.exifWidth,height:turn?meta.exifWidth:meta.exifHeight,
+        raw:true,format:format.toUpperCase(),size:file.size,kelvin:6500,previewOnly:true,
+        codec:'EXIF · встроенная миниатюра',previewBytes:cover.size});
+      return {meta,state:defaults(meta),thumb,tile};
+    }
+  }
   if(data.embeddedSize)meta.previewBytes=data.embeddedSize;
   else if(rawTypes.includes(extension(name))||/\.jpe?g$/i.test(name)) {
     const cover=await embeddedPreview(file);
@@ -109,15 +131,15 @@ async function indexFile(data,signal) {
       if(step<=mark)return;
       mark=step;signal({phase:'rows',rows,height});
     });
-    frame.meta.proxy=await writeProxy(data.id,renderer.gpu,proxy);
+    frame.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy);
     signal({phase:'rows',rows:proxy.h,height:proxy.h});
     const thumb=await thumbnail(proxy,state);
-    return {meta:frame.meta,state,thumb};
+    return {meta:frame.meta,state,thumb,tile:await contactTile(thumb)};
   } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
 }
 async function work(kind,data,signal,check) {
   if(kind==='visual')return {match:await compareDetail(data)};
-  if(kind==='metadata')return readMetadata(await original(data));
+  if(kind==='metadata')return {meta:await readMetadata(await original(data)),tile:await contactTile(data.thumb)};
   if(kind==='contact') return (await contact(data.file))||{};
   if(kind==='model') {
     try {
@@ -138,15 +160,19 @@ async function work(kind,data,signal,check) {
   if(kind==='export'||kind==='thumbnail') {
     const source=await prepare(data,kind==='export'?'source':'board',signal);
     try {
-      if(kind==='thumbnail') return {thumb:await thumbnail(source,s)};
+      if(kind==='thumbnail'){
+        const thumb=await thumbnail(source,s);
+        return {thumb,tile:await contactTile(thumb)};
+      }
       const result=await renderExport(renderer,source,s,data.options,network,fraction=>signal({phase:'tiles',fraction}));
       const crc=data.options.archive?await crc32(result.blob):undefined;
-      return {...result,crc,stats:gpu.stats(),provider:network.provider};
+      return {...result,crc,stats:gpu.stats(),provider:network.provider,decoded:data.meta?.previewOnly?source.meta:null};
     } finally {evict(id);network.clearCache();gpu.trim(24*1024**2);}
   }
   if(kind==='cover') {
     const source=await prepare(data,'board',signal);
-    return {thumb:await thumbnail(source,s)};
+    const thumb=await thumbnail(source,s);
+    return {thumb,tile:await contactTile(thumb)};
   }
   if(kind==='presets') {
     const source=await prepare(data,'mini',signal);

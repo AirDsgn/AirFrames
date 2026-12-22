@@ -81,6 +81,17 @@ Session Storage/
 *.mp4
 *.wav
 *.heic
+*.pef
+*.PEF
+*.gpx
+*.GPX
+**/metadata.json
+**/cameras.json
+**/groups.json
+*.afpart-*
+*.afparts.json
+!docs/examples/*.gpx
+!docs/examples/*.json
 
 # Credentials, provisioning and development machines
 .env

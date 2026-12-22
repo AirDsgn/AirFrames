@@ -77,4 +77,5 @@ export class WorkerPool {
 export const parallelism=Math.max(1,Math.min(3,Math.floor((navigator.hardwareConcurrency||4)/2),Math.floor((navigator.deviceMemory||4)/2)));
 export const preview=new WorkerPool(1,'Просмотр');
 export const indexing=new WorkerPool(parallelism,'Каталог');
-export const photoInput=p=>({id:p.id,name:p.originalName||p.name,displayName:p.name,state:p.state,meta:p.meta});
+export const photoInput=p=>({id:p.id,name:p.originalName||p.name,displayName:p.name,state:p.state,meta:p.meta,
+  ...(p.folderId?{folderId:p.folderId,sourceHandle:p.sourceHandle,sourcePath:p.sourcePath,sourceModified:p.sourceModified}:{})});
