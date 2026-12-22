@@ -25,6 +25,78 @@ export async function embeddedPreview(file) {
   return null;
 }
 
+// Header indexing and a full decode must agree on provenance. The camera's
+// own EXIF values take priority over the fallback values from LibRaw.
+function cameraFields(d,metadata,a){
+  metadata.sources={...metadata.sources};
+  if(a[40]===1){
+    metadata.monochrome=true;
+    metadata.sources.monochrome='libraw';
+  }
+  const fields={make:text(d,1),model:text(d,2),lens:text(d,3),iso:a[4],exposure:a[5],aperture:a[6],focal:a[7]};
+  for(const [field,value] of Object.entries(fields)){
+    if(!metadata[field]&&(typeof value==='string'?value.length:Number.isFinite(value)&&value>0)){
+      metadata[field]=value;metadata.sources[field]='libraw';
+    }
+  }
+  if(!metadata.sourceOrientation&&a[3]>=1&&a[3]<=8){
+    metadata.sourceOrientation=a[3];metadata.sources.sourceOrientation='libraw';
+  }
+}
+
+// Only called by a dedicated index worker. A card can contain thousands of
+// multi-megabyte files. Give LibRaw random read access without ever passing
+// the original to an image element or loading the whole sensor plane.
+export async function rawCard(file,inputs){
+  if(typeof FileReaderSync!=='function'||!file.size||file.size>0x7fffffff)return null;
+  const d=await getDecoder(),reader=new FileReaderSync(),pages=new Map();
+  let ptr=0,headerBytes=0;
+  d.readFramePage=(out,offset,n)=>{
+    if(offset<0||n<=0||n>65536||offset+n>file.size)return 0;
+    try{
+      let bytes=pages.get(offset);
+      if(!bytes){
+        bytes=new Uint8Array(reader.readAsArrayBuffer(file.slice(offset,offset+n)));
+        if(bytes.length!==n)return 0;
+        headerBytes+=n;
+        pages.set(offset,bytes);
+      }
+      d.HEAPU8.set(bytes,out);
+      return 1;
+    }catch{return 0;}
+  };
+  // Synchronous until the callback has been detached. Never yield while
+  // another file could replace the decoder's active stream or metadata.
+  try{
+    ptr=d._index_preview(file.size);
+    if(!ptr)return null;
+    const ix=d._image_info()/4,a=d.HEAPF32.slice(ix,ix+45);
+    const [w,h,bits,orientation]=a;
+    const [tw,th,kind,n]=a.subarray(41);
+    const data=d.HEAPU8.subarray(ptr,ptr+n);
+    let preview;
+    if(kind===1&&data[0]===255&&data[1]===216){
+      preview=new Blob([data],{type:'image/jpeg'});
+    }else if(kind===3&&n===tw*th*3){
+      // This is an embedded 8-bit RGB contact image, never a RAW sample.
+      preview=new ImageData(tw,th);
+      const rgba=preview.data;
+      for(let i=0,o=0;i<n;i+=3,o+=4){
+        rgba[o]=data[i];rgba[o+1]=data[i+1];rgba[o+2]=data[i+2];rgba[o+3]=255;
+      }
+    }else return null;
+    const meta={...inputs,width:orientation>=5?h:w,height:orientation>=5?w:h,
+      raw:true,format:extension(file.name).toUpperCase(),orientation,bits:bits||null,
+      rawChannels:a[40]||null,size:file.size,kelvin:6500,previewOnly:true,headerBytes,
+      previewBytes:n,codec:'LibRaw '+text(d,4)+' · встроенная миниатюра'};
+    cameraFields(d,meta,a);
+    return {meta,preview};
+  }finally{
+    if(ptr)d._free(ptr);
+    delete d.readFramePage;
+  }
+}
+
 export async function decode(file,name=file.name,{half=false,meta=null}={}) {
   const ext=extension(name), raw=rawTypes.includes(ext);
   const kind=raw?1:['tiff','tif'].includes(ext)?2:ext==='png'?3:0;
@@ -54,7 +126,8 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
     if(!pixels) throw new Error((raw?'LibRaw':ext.toUpperCase())+' · '+text(d,0));
     const ix=d._image_info()/4;
     const a=d.HEAPF32.subarray(ix,ix+41);
-    const [w,h,bits,flip,iso,exposure,aperture,focal,white,black,sensorW,sensorH,scale]=a;
+    const [w,h,bits,flip]=a;
+    const [white,black,sensorW,sensorH,scale]=a.subarray(8);
     const orientation=kind===3?inputs.orientation||1:flip||1;
     const width=orientation>=5?h:w,height=orientation>=5?w:h;
     const metadata={...common,width,height,bits,orientation,icc:a[23]===1||a[23]===2,profile:text(d,5),
@@ -65,21 +138,7 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
       matrix:Array.from(a.slice(13,22)),scale,linearBits:16,rawLoader:text(d,6),rawChannels:a[40],
       activeInset:Array.from(a.slice(36,38)),sensorMargins:Array.from(a.slice(38,40))
     });
-    if(raw){
-      metadata.sources={...inputs.sources};
-      if(a[40]===1){
-        metadata.monochrome=true;
-        metadata.sources.monochrome='libraw';
-      }
-      for(const [field,value] of Object.entries({make:text(d,1),model:text(d,2),lens:text(d,3),iso,exposure,aperture,focal})){
-        if(!metadata[field]&&(typeof value==='string'?value.length:Number.isFinite(value)&&value>0)){
-          metadata[field]=value;metadata.sources[field]='libraw';
-        }
-      }
-    }
-    if(!metadata.sourceOrientation&&flip>=1&&flip<=8&&raw){
-      metadata.sourceOrientation=flip;metadata.sources.sourceOrientation='libraw';
-    }
+    if(raw)cameraFields(d,metadata,a);
     // The catalog's original white reference and camera profile belong
     // together with its scene-linear proxy and all saved WB adjustments.
     // ILCE-7M5 has a dedicated profile starting with LibRaw 0.23. New

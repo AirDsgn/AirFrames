@@ -117,6 +117,7 @@ jobs:
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"
             python tests/import_safety.py "$out/safety" "${args[@]}"
+            python tests/linked_scale.py "$out/linked" --count 32 "${args[@]}"
             python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,3d/{series,art,metas,offline}}.zip
           done
           node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"

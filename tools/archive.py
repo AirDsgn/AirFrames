@@ -21,7 +21,7 @@ def documents():
             yield "licenses/"+p.name,p,False
     # LibRaw CDDL source and wrapper travel with every platform release.
     for p in sorted((ROOT/"wasm/src").iterdir()):
-        if p.name in ("libraw.tar.gz","decoder.cpp","build.sh"):
+        if p.name in ("libraw.tar.gz","decoder.cpp","file_stream.hpp","build.sh"):
             yield "wasm/src/"+p.name,p,False
 
 def verify_name(name, seen, path):

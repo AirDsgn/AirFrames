@@ -5,6 +5,7 @@ import argparse, math, json
 from bridgeqa import editor
 from camera_inputs import file_hash, samples
 from field_workflow import attach, ready, reload
+from linked_raw import linked
 from metadata_export import tags
 from metadata_schema import validate
 
@@ -62,6 +63,7 @@ def check(files,output):
               mode:'limit',longEdge:1280,metadata:{camera:true,time:'original',gps:false}})""")
         download.value.save_as(target)
         assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
+        linked(p,files.values(),output)
     validate(target)
     with ZipFile(target) as z:
         records=json.loads(z.read('Cameras/metadata.json'))['photos']

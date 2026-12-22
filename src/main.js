@@ -50,7 +50,7 @@ class AirFrames {
     const [db,builtins]=await Promise.all([this.db.open(),builtinPresets()]);
     const [projects,stored,models,user]=await Promise.all([db.all('projects'),db.all('presets'),db.all('models'),db.get('preferences','user')]);
     this.projects=projects;this.presets=[...builtins,...stored];this.models=models;this.prefs={...prefs,...user};
-    this.events();this.home.show();this.app.dataset.ready='true';
+    this.events();this.home.show();
     const desktopURL = new URL(location.href);
     const previousPort = desktopURL.searchParams.get('previousPort');
     if(location.hostname==='localhost' && /^[0-9]{1,5}$/.test(previousPort||'')){
@@ -64,6 +64,9 @@ class AirFrames {
       const project=this.projects.find(p=>p.id===id);
       if(project) await this.openProject(project);
     }
+    // A deep link may first have to reconcile the import journal with
+    // OPFS. Don't announce readiness while that project is still opening.
+    this.app.dataset.ready='true';
   }
   cleanupNotice(count) {
     if(count)notify('Локальные копии ожидают очистки · '+plural(count)+'. Повторим при следующем запуске.','error',6400);

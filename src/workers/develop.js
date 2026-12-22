@@ -2,7 +2,7 @@ import {contact,orientedPreview} from '../engine/contact.js';
 import {referencedFile} from '../core/references.js';
 import {developViewport} from '../engine/viewport.js';
 import {createRenderer} from '../engine/render.js';
-import {decode,readMetadata,embeddedPreview,rawTypes,extension} from '../engine/decode.js';
+import {decode,readMetadata,embeddedPreview,rawCard,rawTypes,extension} from '../engine/decode.js';
 import {defaults} from '../core/settings.js';
 import {fullRect,sizeOf,fitSize} from '../engine/geometry.js';
 import {neutralFromSample} from '../engine/math.js';
@@ -111,17 +111,26 @@ async function indexFile(data,signal,check) {
   const meta=await readMetadata(file);
   check();
   const format=extension(name);
-  if(data.linked&&rawTypes.includes(format)&&meta.exifWidth>0&&meta.exifHeight>0){
-    const cover=await embeddedPreview(file);
-    const thumb=await orientedPreview(cover,meta.sourceOrientation).catch(()=>null);
-    const tile=await contactTile(thumb);
-    if(tile){
+  if(data.linked&&rawTypes.includes(format)){
+    let card=await rawCard(file,meta);
+    check();
+    // A standalone browser without a synchronous worker reader can still
+    // display an embedded EXIF preview. Never take a 160×120 thumbnail's
+    // dimensions as the sensor geometry of a multi-megabyte image.
+    if(!card&&typeof FileReaderSync!=='function'&&meta.exifWidth>0&&meta.exifHeight>0&&
+       (Math.max(meta.exifWidth,meta.exifHeight)>512||file.size<256*1024)){
+      const preview=await embeddedPreview(file);
       const turn=meta.sourceOrientation>=5;
-      Object.assign(meta,{width:turn?meta.exifHeight:meta.exifWidth,height:turn?meta.exifWidth:meta.exifHeight,
-        raw:true,format:format.toUpperCase(),size:file.size,kelvin:6500,previewOnly:true,
-        codec:'EXIF · встроенная миниатюра',previewBytes:cover.size});
-      return {meta,state:defaults(meta),thumb,tile};
+      if(preview)card={preview,meta:{...meta,width:turn?meta.exifHeight:meta.exifWidth,
+        height:turn?meta.exifWidth:meta.exifHeight,raw:true,format:format.toUpperCase(),size:file.size,
+        kelvin:6500,previewOnly:true,codec:'EXIF · встроенная миниатюра',previewBytes:preview.size}};
     }
+    if(card){
+      const thumb=await orientedPreview(card.preview,card.meta.orientation||card.meta.sourceOrientation).catch(()=>null);
+      const tile=await contactTile(thumb);
+      if(tile)return {meta:card.meta,state:defaults(card.meta),thumb,tile};
+    }
+    // Missing or corrupt preview. Use the regular linear RAW path below.
   }
   if(data.embeddedSize)meta.previewBytes=data.embeddedSize;
   else if(rawTypes.includes(extension(name))||/\.jpe?g$/i.test(name)) {

@@ -7,6 +7,7 @@ from PIL import Image, ImageChops
 from bridgeqa import editor, portable
 from camera_inputs import file_hash
 from field_workflow import attach, ready, reload
+from linked_raw import linked
 from metadata_export import download, tags
 from metadata_schema import validate
 
@@ -108,3 +109,4 @@ if __name__=='__main__':
     files=list(inputs(opt.samples or opt.output/'samples',opt.download))
     with portable(opt.html) if opt.html else editor(opt.native) as page:
         check(page,files,opt.output,opt.full)
+        linked(page,files,opt.output)

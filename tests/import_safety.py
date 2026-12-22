@@ -102,6 +102,8 @@ def recover(p,root):
         await af.db.write({ingest:['partial','absent',x.id].map(id=>({...row,id}))});
         await af.db.store('partial',new Blob(['short copy']));
     }""")
+    # Read immediately when the opened project signals readiness. A reload
+    # must never leave a race with a still-running journal reconciliation.
     reload(p)
     after=p.evaluate("""async()=>{
         const files=[];
@@ -219,6 +221,8 @@ def references(p,root,out,raw):
     assert active[:4]==[1+len(raw),1,True,[]],(active,p.evaluate('af.errorLog'))
     reload(p)
     assert p.evaluate('af.photos.every(x=>x.sourceHandle?.kind==="directory")')
+    initial=p.evaluate("""()=>Object.fromEntries(af.photos.filter(p=>p.meta.headerBytes)
+        .map(({name,meta:m})=>[name,[m.width,m.height,m.orientation,m.headerBytes,m.size]]))""")
     p.evaluate("()=>af.linked.access()")
     assert 'доступ открыт' in p.locator('#dialog').inner_text()
     p.screenshot(path=out/'folder.png')
@@ -226,6 +230,11 @@ def references(p,root,out,raw):
     for index,path in enumerate(raw):
         p.evaluate("name=>af.openDetail(af.photos.find(x=>x.name===name).id)",path.name)
         ready(p,'af.drawn===af.renderId&&!af.active.meta.previewOnly&&af.active.meta.linearBits===16',120)
+        if path.name in initial:
+            width,height,orientation,consumed,size=initial[path.name]
+            assert p.evaluate('()=>{const m=af.active.meta;return [m.width,m.height,m.orientation]}')==[width,height,orientation]
+            assert 0<consumed<=min(8*1024**2,size)
+            print('PASS linked RAW',index+1,'header reads',consumed,'of',size,'bytes, geometry confirmed')
         target=out/f'raw-{index}.jpg'
         download(p,target,"()=>af.exporter.start([af.active],{format:'jpeg',mode:'long',longEdge:1000,quality:.92,single:true})")
         original=tags(path,False)

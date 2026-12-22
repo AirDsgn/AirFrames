@@ -1,6 +1,7 @@
 // AirFrames high-depth input. All allocations belong to a single decoder worker.
 #include <emscripten.h>
 #include <libraw/libraw.h>
+#include "file_stream.hpp"
 #include <lcms2.h>
 #include <png.h>
 #include <tiffio.h>
@@ -18,7 +19,7 @@ using Pixel = std::array<uint16_t, 4>;
 std::unique_ptr<LibRaw> raw;
 std::vector<Pixel> rgb;
 std::string strings[7];
-float meta[41]{};
+float meta[45]{};
 constexpr size_t pixelLimit = 120000000;
 bool valid(uint32_t w, uint32_t h) {
     return w && h && w <= 65535 && h <= 65535 && size_t(w) <= pixelLimit / h;
@@ -26,6 +27,92 @@ bool valid(uint32_t w, uint32_t h) {
 uint16_t *fail(std::string why) {
     strings[0] = std::move(why);
     return nullptr;
+}
+
+void describeCamera(LibRaw &reader) {
+    auto &d=reader.imgdata;
+    const auto &s=d.sizes;
+    const auto &c=d.color;
+    strings[1] = d.idata.make;
+    strings[2] = d.idata.model;
+    strings[3] = *d.lens.Lens ? d.lens.Lens : d.lens.makernotes.Lens;
+    strings[4] = LibRaw::version();
+    if (const char *loader = reader.unpack_function_name())
+        strings[6] = loader;
+    meta[2] = c.raw_bps;
+    // dcraw bit flags (horizontal, vertical, transpose) to EXIF orientation.
+    static constexpr int to_exif[] = {1,2,4,3,5,8,6,7};
+    meta[3] = s.flip >= 0 && s.flip < 8 ? to_exif[s.flip] : 1;
+    meta[4] = d.other.iso_speed;
+    meta[5] = d.other.shutter;
+    meta[6] = d.other.aperture;
+    meta[7] = d.other.focal_len;
+    meta[8] = c.maximum;
+    meta[9] = c.black ? c.black : c.cblack[1];
+    meta[10] = s.raw_width;
+    meta[11] = s.raw_height;
+    for (int i=0; i<3; ++i) meta[24+i] = c.cam_mul[i];
+    for (int i=0; i<3; ++i) for (int j=0; j<3; ++j) meta[27+i*3+j] = c.cam_xyz[i][j];
+}
+
+struct FrameBounds { unsigned left, top, width, height; };
+FrameBounds activeFrame(const libraw_image_sizes_t &s,const libraw_raw_inset_crop_t &crop,int dx,int dy,bool half) {
+    unsigned left = 0, top = 0, w = s.width, h = s.height;
+    unsigned factor = half ? 2 : 1;
+    if (crop.cwidth && crop.cheight && dx >= 0 && dy >= 0 &&
+        unsigned(dx) + crop.cwidth <= w*factor && unsigned(dy) + crop.cheight <= h*factor) {
+        left = unsigned(dx)/factor;
+        top = unsigned(dy)/factor;
+        w = crop.cwidth/factor;
+        h = crop.cheight/factor;
+    }
+    return {left,top,w,h};
+}
+
+// Only the embedded thumbnail may be unpacked during linked indexing. Camera
+// geometry is calculated from the RAW header, independently of that thumbnail.
+uint8_t *indexPreview(int size) {
+    FrameStream input(size);
+    LibRaw reader;
+    if (reader.open_datastream(&input)!=LIBRAW_SUCCESS || !input.valid()) return nullptr;
+    auto &d=reader.imgdata;
+    const auto &s=d.sizes;
+    const auto &crop=s.raw_inset_crops[0];
+    const auto [left,top,w,h]=activeFrame(s,crop,int(crop.cleft)-s.left_margin,int(crop.ctop)-s.top_margin,false);
+    if (!valid(w,h)) return nullptr;
+    int best=-1,bestScore=-1;
+    for (int i=0;i<d.thumbs_list.thumbcount && i<LIBRAW_THUMBNAIL_MAXCOUNT;++i) {
+        const auto &t=d.thumbs_list.thumblist[i];
+        if (t.tformat!=LIBRAW_INTERNAL_THUMBNAIL_JPEG && t.tformat!=LIBRAW_INTERNAL_THUMBNAIL_PPM) continue;
+        const int edge=std::max(t.twidth,t.theight);
+        if (!t.twidth || !t.theight || edge>4096 || t.twidth*t.theight>9*1024*1024 ||
+            !t.tlength || t.tlength>3*1024*1024 ||
+            t.toffset<0 || t.toffset>INT64(size)-t.tlength) continue;
+        // Some CR2 files describe a raw RGB strip as a JPEG thumbnail.
+        // Decoding it as JPEG would discard the other, valid previews.
+        if (t.tformat==LIBRAW_INTERNAL_THUMBNAIL_JPEG && t.tlength==3u*t.twidth*t.theight) continue;
+        // Prefer a small card preview over decoding an extra 26 MP JPEG.
+        const int score=edge>=320 && edge<=2048 ? 5000-std::abs(edge-480) : edge>2048 ? 1 : edge;
+        if (score>bestScore) { best=i; bestScore=score; }
+    }
+    if (best<0) return nullptr;
+    describeCamera(reader);
+    meta[0]=w; meta[1]=h;
+    meta[36]=left; meta[37]=top; meta[38]=s.left_margin; meta[39]=s.top_margin;
+    meta[40]=d.idata.colors;
+    if (reader.unpack_thumb_ex(best)!=LIBRAW_SUCCESS || !input.valid()) return nullptr;
+    const auto &t=d.thumbnail;
+    if (!t.thumb || !t.tlength || t.tlength>12*1024*1024 || !t.twidth || !t.theight ||
+        t.twidth>4096 || t.theight>4096 || t.twidth*t.theight>9*1024*1024) return nullptr;
+    if (t.tformat==LIBRAW_THUMBNAIL_BITMAP) {
+        if (t.tcolors!=3 || t.tlength!=3u*t.twidth*t.theight) return nullptr;
+    } else if (t.tformat!=LIBRAW_THUMBNAIL_JPEG) return nullptr;
+    meta[41]=t.twidth; meta[42]=t.theight;
+    meta[43]=t.tformat==LIBRAW_THUMBNAIL_JPEG ? 1 : 3;
+    meta[44]=t.tlength;
+    auto *bytes=static_cast<uint8_t*>(std::malloc(t.tlength));
+    if (bytes) std::memcpy(bytes,t.thumb,t.tlength);
+    return bytes;
 }
 
 uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
@@ -50,26 +137,7 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
     auto &s = d.sizes;
     auto &c = d.color;
     if (!valid(s.width, s.height)) return fail("RAW dimensions exceed memory budget");
-    strings[1] = d.idata.make;
-    strings[2] = d.idata.model;
-    strings[3] = *d.lens.Lens ? d.lens.Lens : d.lens.makernotes.Lens;
-    strings[4] = LibRaw::version();
-    if (const char *loader = raw->unpack_function_name())
-        strings[6] = loader;
-    meta[2] = c.raw_bps;
-    // dcraw bit flags (horizontal, vertical, transpose) to EXIF orientation.
-    static constexpr int to_exif[] = {1,2,4,3,5,8,6,7};
-    meta[3] = s.flip >= 0 && s.flip < 8 ? to_exif[s.flip] : 1;
-    meta[4] = d.other.iso_speed;
-    meta[5] = d.other.shutter;
-    meta[6] = d.other.aperture;
-    meta[7] = d.other.focal_len;
-    meta[8] = c.maximum;
-    meta[9] = c.black ? c.black : c.cblack[1];
-    meta[10] = s.raw_width;
-    meta[11] = s.raw_height;
-    for (int i=0; i<3; ++i) meta[24+i] = c.cam_mul[i];
-    for (int i=0; i<3; ++i) for (int j=0; j<3; ++j) meta[27+i*3+j] = c.cam_xyz[i][j];
+    describeCamera(*raw);
     const auto crop = s.raw_inset_crops[0];
     // Inset coordinates are absolute in the raw sensor. After raw2image(),
     // the black margins have already been removed from imgdata.image.
@@ -91,15 +159,7 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
     if (!meta[2] && c.maximum) meta[2] = std::ceil(std::log2(double(c.maximum) + 1));
     rc = raw->dcraw_process();
     if (rc) return fail(LibRaw::strerror(rc));
-    unsigned left = 0, top = 0, w = s.width, h = s.height;
-    unsigned factor = half ? 2 : 1;
-    if (crop.cwidth && crop.cheight && dx >= 0 && dy >= 0 &&
-        unsigned(dx) + crop.cwidth <= w*factor && unsigned(dy) + crop.cheight <= h*factor) {
-        left = unsigned(dx)/factor;
-        top = unsigned(dy)/factor;
-        w = crop.cwidth/factor;
-        h = crop.cheight/factor;
-    }
+    const auto [left,top,w,h] = activeFrame(s,crop,dx,dy,half);
     if (!valid(w,h) || !d.image) return fail("Invalid LibRaw output");
     meta[0] = w; meta[1] = h;
     meta[36] = left; meta[37] = top;
@@ -354,6 +414,14 @@ EMSCRIPTEN_KEEPALIVE int inspect_icc(uint8_t *bytes, unsigned size) {
     meta[23]=0;
     profile(bytes,size,true);
     return int(meta[23]);
+}
+EMSCRIPTEN_KEEPALIVE uint8_t *index_preview(int size) {
+    if (size<=0) return nullptr;
+    release_image();
+    std::fill(std::begin(meta),std::end(meta),0.f);
+    for (auto &s : strings) s.clear();
+    try { return indexPreview(size); }
+    catch (...) { return nullptr; }
 }
 EMSCRIPTEN_KEEPALIVE float *image_info() { return meta; }
 EMSCRIPTEN_KEEPALIVE uint16_t *decode_image(int kind, uint8_t *bytes, size_t length, int half) {

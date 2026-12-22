@@ -51,7 +51,7 @@ export class Inspector {
       '<div class="histogram"><svg id="hist" role="img" aria-label="Гистограмма RGB и яркости" viewBox="0 0 255 96" preserveAspectRatio="none"></svg>'+
       '<button type="button" data-action="i-hist-scope" hidden></button>'+
       clip('shadows','Отсечка теней',1)+clip('lights','Отсечка светов',2)+'</div>'+
-      '<div class="camera-line numeric">'+(data.length?data:[meta.width+' × '+meta.height,meta.bits+' бит',bytes(meta.size)]).map(v=>'<span>'+escape(v)+'</span>').join('')+'</div></div>'+
+      '<div class="camera-line numeric">'+(data.length?data:[meta.width+' × '+meta.height,meta.bits?meta.bits+' бит':'',bytes(meta.size)]).filter(Boolean).map(v=>'<span>'+escape(v)+'</span>').join('')+'</div></div>'+
       '<nav class="ins-nav" aria-label="Инструменты">'+
       [['edit','sliders-horizontal','Проявка'],['styles','swatch-book','Пресеты'],['crop','crop','Кадр'],['noise','sparkles','Шум']].map(([k,g,n])=>button('i-'+k,g,n,'ins-tab','aria-pressed="'+(this.mode===k)+'"',17)).join('')+'</nav>'+
       '<div class="develop-scroll'+(this.mode==='crop'?' crop-scroll':'')+'">'+(this.mode==='edit'?this.editContent():this.mode==='styles'?this.stylesContent(false):this.cropContent())+'</div>'+
