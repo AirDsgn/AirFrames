@@ -16,7 +16,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'preview-metadata' || github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
+  # A Windows-only UI check can run while a full preview waits for macOS.
+  group: >-
+    release-${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' &&
+    (contains(github.event.head_commit.message, '[desktop-check]') && 'preview-webview' || 'preview-metadata') ||
+    github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
   # A queued preview of an older revision must not block its own fix.
   # Release tags and main builds keep their original serialized behavior.
   cancel-in-progress: ${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[build]') }}
@@ -140,7 +144,8 @@ jobs:
     if: >-
       github.ref_type == 'tag' ||
       (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
-      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
+      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' ||
+        contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[desktop-check]')))
     name: Desktop · Windows x64 + ARM64
     runs-on: windows-latest
     timeout-minutes: 30
@@ -191,6 +196,19 @@ jobs:
           exe = Path("dist/desktop-windows-amd64/AirFrames.exe").resolve()
           for command in ["--window-check", "--benchmark"]:
               subprocess.run([exe, command], check=True, timeout=120)
+      - name: Check the field UI, corrected time, private and public exports in the actual WebView2 window
+        timeout-minutes: 8
+        run: |
+          python -m pip install --disable-pip-version-check "playwright==1.62.0" "pillow>=11,<14"
+          python tests/webview_field.py dist/desktop-windows-amd64/AirFrames.exe build/checks/webview
+      - name: Keep the WebView2 screenshots of the synthetic test project
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: check-webview-field
+          path: build/checks/webview/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v6
         with:
           name: release-desktop

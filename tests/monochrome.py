@@ -12,9 +12,10 @@ from bridgeqa import editor, portable
 from field_workflow import attach,ready,reload,fixtures
 from metadata_export import download,tags
 
-def make_dng(path,model,vertical):
-    plane=np.tile(np.arange(0,960,dtype=np.uint16)*14,(640,1))+128
-    plane[180:405,160:400]//=2
+def make_dng(path,model,vertical,width=960,height=640):
+    ramp=np.linspace(0,959*14,width,dtype=np.uint16)+128
+    plane=np.tile(ramp,(height,1))
+    plane[height*180//640:height*405//640,width//6:width*5//12]//=2
     # LinearRaw is a one-component image without a colour filter array.
     fields=[(271,'s',0,'RICOH IMAGING COMPANY, LTD.',False),(272,'s',0,model,False),
         (274,'H',1,6 if vertical else 1,False),(50706,'B',4,(1,4,0,0),False),
@@ -25,26 +26,27 @@ def make_dng(path,model,vertical):
     subprocess.run(['exiftool','-overwrite_original','-ISO=320','-ExposureTime=1/125','-ExposureCompensation=-1/3',
         '-FNumber=2.8','-FocalLength='+('77' if vertical else '18.3'),
         '-LensModel='+('smc PENTAX-FA 77mm F1.8 Limited' if vertical else 'GR IV LENS 18.3mm F2.8'),
-        '-ExifImageWidth=960','-ExifImageHeight=640',
+        f'-ExifImageWidth={width}',f'-ExifImageHeight={height}',
         '-DateTimeOriginal=2026:12:19 14:55:'+('38' if vertical else '01'),'-SubSecTimeOriginal=008',
         '-OffsetTimeOriginal=+03:00','-SerialNumber=TEST-PRIVATE',path],check=True)
     with tifffile.TiffFile(path) as f:
         assert f.pages[0].samplesperpixel==1 and f.pages[0].photometric==34892
 
-def check(p,root,out):
+def check(p,root,out,full=False):
+    w,h=(6192,4128) if full else (960,640)
     attach(p)
     p.evaluate("()=>af.createProject('Две карты')")
     files=[]
     for folder,model,vertical in [('one','RICOH GR IV Monochrome',False),('two','PENTAX K-3 Mark III Monochrome',True)]:
         path=root/folder/'IMGP0001.dng'
-        make_dng(path,model,vertical)
+        make_dng(path,model,vertical,w,h)
         files.append(hashlib.sha256(path.read_bytes()).hexdigest())
         p.locator('#files').set_input_files(path)
-        ready(p,'af.photos.length==='+str(len(files))+'&&!af.imports.size||af.errorLog.length',60)
+        ready(p,'af.photos.length==='+str(len(files))+'&&!af.imports.size||af.errorLog.length',150 if full else 60)
         assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
     reload(p)
     assert p.evaluate("af.photos.every(x=>x.meta.linearBits===16&&x.meta.codec.startsWith('LibRaw')&&x.meta.focal>0&&x.meta.rawChannels===1)")
-    assert p.evaluate("af.photos[1].meta.width===640&&af.photos[1].meta.height===960")
+    assert p.evaluate("af.photos.map(s=>[s.meta.width,s.meta.height])")==[[w,h],[h,w]]
     # Old profiles can include a dark cached plane, which must not survive
     # the fix. Leave the original DNG and all user edits untouched.
     p.evaluate("""async()=>{
@@ -56,7 +58,7 @@ def check(p,root,out):
         await af.db.write({photos:[row]});
     }""")
     reload(p)
-    ready(p,"af.photos[0].meta.rawChannels===1&&af.photos[0].meta.proxy&&!af.dirtyThumbs.size")
+    ready(p,"af.photos[0].meta.rawChannels===1&&af.photos[0].meta.proxy&&!af.dirtyThumbs.size",150 if full else 45)
     assert p.evaluate("""async()=>{
         const id=af.photos[0].id,dir=af.db.proxies;
         const blob=dir?await (await dir.getFileHandle(id)).getFile():await af.db.binary('linear',id);
@@ -85,8 +87,10 @@ def check(p,root,out):
             assert m['ExifIFD:LensModel']==row['lensModel'] and m['IFD0:Orientation']==1
             assert b'TEST-PRIVATE' not in target.read_bytes()
             with Image.open(target) as image:
-                assert image.size==[(960,640),(640,960)][i]
-                pixels=np.asarray(image.convert('RGB')).astype('int16')
+                assert image.size==[(w,h),(h,w)][i]
+                assert (m['ExifIFD:ExifImageWidth'],m['ExifIFD:ExifImageHeight'])==image.size
+                assert (row['exportedWidth'],row['exportedHeight'])==image.size
+                pixels=np.asarray(image.convert('RGB'))
                 assert np.max(np.ptp(pixels,axis=2))<=2 and np.ptp(pixels)>180
                 # The gradient turns through 90 degrees on the vertical frame.
                 strip=(pixels[:,50,0] if i else pixels[50,:,0])
@@ -96,13 +100,14 @@ def check(p,root,out):
         return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
     }))""")
     assert stored==files
-    print('PASS two 1-channel DNGs, 16-bit decode, 90° orientation, 18.3/77 mm, -37 s, GPX, duplicate filenames and unchanged originals')
+    print(f'PASS two {w}×{h} 1-channel DNGs, 16-bit decode, 90° orientation, 18.3/77 mm, -37 s, GPX, duplicate filenames and unchanged originals')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('out',type=Path)
     parser.add_argument('--native',action='store_true')
     parser.add_argument('--html',type=Path)
+    parser.add_argument('--full',action='store_true',help='two 6192 × 4128 synthetic LinearRaw frames')
     args=parser.parse_args()
     with portable(args.html) if args.html else editor(args.native) as p:
-        check(p,fixtures(args.out/'fixtures'),args.out)
+        check(p,fixtures(args.out/'fixtures'),args.out,args.full)
