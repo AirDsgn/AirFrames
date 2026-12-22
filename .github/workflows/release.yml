@@ -3,25 +3,28 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+    branches: [main, feature/photo-metadata-gpx-3d]
   workflow_dispatch:
     inputs:
       tag:
         description: "Новый тег релиза для выбранного коммита main"
         required: true
-        default: "v1.1.3"
+        default: "v1.2.0"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
+  group: release-${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'preview-metadata' || github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    if: >-
+      github.ref_type == 'tag' ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
+      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
     name: Web / Localhost · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -61,6 +64,13 @@ jobs:
           python -m pip install --disable-pip-version-check "playwright==1.62.0"
           python -m playwright install chromium --only-shell
           python tests/smoke.py
+      - name: Check mixed cameras, local tracks and metadata in the bundled browser edition
+        run: |
+          python -m pip install --disable-pip-version-check "pillow>=11,<14"
+          node tests/metadata.mjs
+          python tests/metadata_inputs.py build/checks/headers
+          python tests/field_workflow.py build/checks/field
+          python tests/local_gpx.py build/checks/tracks
       - name: Rebuild and verify the single-file editor
         if: runner.os == 'Linux'
         working-directory: standalone
@@ -71,13 +81,36 @@ jobs:
       - name: Exercise rename, history and downloads on the packaged editors
         if: runner.os == 'Linux'
         run: |
-          python -m pip install --disable-pip-version-check "pillow>=11,<14"
           python tests/rename.py
           python tests/about.py
           python tests/about.py --html dist/release/AirFrames.html
           python tools/build.py --os linux --desktop --check
           python tests/rename.py --desktop
           python tests/about.py --desktop
+      - name: Read exported EXIF independently and validate the reconstruction packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy tifffile imagecodecs jsonschema
+          npm install --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/reader" exiftool-vendored.pl@13.69.0
+          export PATH="$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin:$PATH"
+          chmod +x "$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin/exiftool"
+          exiftool -ver
+          for edition in web desktop html; do
+            out="$RUNNER_TEMP/checks/$edition"
+            args=()
+            if [[ $edition == desktop ]]; then args=(--native); fi
+            if [[ $edition == html ]]; then args=(--html dist/release/AirFrames.html); fi
+            if [[ $edition != web ]]; then python tests/field_workflow.py "$out/field" "${args[@]}"; fi
+            python tests/metadata_export.py "$out/exif" "${args[@]}"
+            python tests/reconstruction.py "$out/3d" "${args[@]}"
+            python tests/monochrome.py "$out/mono" "${args[@]}"
+            python tests/import_safety.py "$out/safety" "${args[@]}"
+            python tests/metadata_schema.py "$out"/{exif/{both,private},mono/raw,3d/{series,art,metas,offline}}.zip
+          done
+          node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"
+          python tests/portable_field.py dist/release/AirFrames.html "$RUNNER_TEMP/checks/file"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.os }}
@@ -87,7 +120,10 @@ jobs:
           retention-days: 7
 
   build-desktop:
-    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
+    if: >-
+      github.ref_type == 'tag' ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
+      (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
     name: Desktop · Windows x64 + ARM64
     runs-on: windows-latest
     timeout-minutes: 30
@@ -154,7 +190,7 @@ jobs:
       contents: write
     if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
     env:
-      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.3' }}
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -193,11 +229,13 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            **AirFrames 1.1.3** · Выберите архив для своей системы и распакуйте его полностью.
+            **AirFrames 1.2.0** · Выберите архив для своей системы и распакуйте его полностью.
             **Windows Desktop** откроется в отдельном окне WebView2. Распакуйте приложение вместе с ffmpeg.exe.
             **Web / Localhost** работает в вашем браузере. Windows и Linux доступны для x64 и ARM64. macOS поставляется одним приложением для Intel и Apple Silicon.
             Для запуска в браузере без локального сервера скачайте AirFrames.html.
             Двойной щелчок по подписи или F2 меняет имя кадра для экспорта. Серия фотографий экспортируется в MP4.
+            EXIF записывается в JPEG, WebP, PNG и TIFF. GPS добавляется по вашему выбору.
+            [Синхронизация камер, GPX и пакеты для 3D](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/docs/FIELD_GUIDE.md)
             [Инструкция по запуску](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/QUICKSTART.md)
           files: |
             packages/AirFrames-Windows-Desktop.zip
