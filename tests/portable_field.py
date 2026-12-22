@@ -2,11 +2,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse
+import hashlib
 import os
 import shutil
 from playwright.sync_api import sync_playwright
 from field_workflow import attach, fixtures, ready
 from metadata_export import check
+from camera_level import raw_target
 
 
 def offline_context(browser):
@@ -49,29 +51,36 @@ def migration(browser, html, previous, root, folder, document):
     shutil.copyfile(previous,test)
     page=launch(ctx,test,document)
     page.evaluate("af.createProject('Проверка HTML')")
-    page.locator('#files').set_input_files(root/'W-001.jpg')
-    ready(page,"af.photos.length===1&&!af.imports.size")
+    mono=raw_target(root/'tele-level.dng',False)
+    page.locator('#files').set_input_files([root/'W-001.jpg',mono])
+    ready(page,"af.photos.length===2&&!af.imports.size")
     old=page.evaluate("""async()=>{
         af.mark('rating',4,af.photos);await af.saves.flush();
-        return {id:af.photos[0].id,pid:af.project.id,version:af.db.db.version};
+        return {id:shot('W-001').id,monoId:shot('tele-level').id,pid:af.project.id,version:af.db.db.version};
     }""")
     page.close()
     shutil.copyfile(html,test)
     page=launch(ctx,test,document)
     page.evaluate("id=>af.openProject(af.projects.find(p=>p.id===id))",old['pid'])
-    ready(page,"af.photos.length===1&&!af.imports.size")
+    ready(page,"af.photos.length===2&&!af.imports.size&&shot('tele-level').meta.sources?.pitch")
     now=page.evaluate("""async()=>{
-        const p=af.photos[0],file=await af.db.original(p.id);
+        const p=shot('W-001'),file=await af.db.original(p.id);
+        const mono=shot('tele-level'),data=await (await af.db.original(mono.id)).arrayBuffer();
+        const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
         return {id:p.id,pid:af.project.id,version:af.db.db.version,rating:p.rating,thumb:p.thumb?.size,
+            monoId:mono.id,pitch:mono.meta.pitch,roll:mono.meta.roll,lens:mono.meta.lens,
+            monoSHA:Array.from(digest,v=>v.toString(16).padStart(2,'0')).join(''),
             original:file.size,model:p.meta.model,gps:p.meta.gps?.latitude};
     }""")
     assert old['version']<now['version']==3 and old['id']==now['id'] and old['pid']==now['pid']
     assert now['rating']==4 and now['thumb'] and now['original']==(root/'W-001.jpg').stat().st_size,now
     assert now['model']=='RICOH GR IV Monochrome' and now['gps']==50.25,now
+    assert now['monoId']==old['monoId'] and now['monoSHA']==hashlib.sha256(mono.read_bytes()).hexdigest()
+    assert now['pitch']==-1.5 and now['roll']==.5 and now['lens']=='smc PENTAX-FA 77mm F1.8 Limited'
     page.evaluate("async()=>{af.historyStep();await af.saves.flush()}")
-    assert page.evaluate("af.photos[0].rating")==0
+    assert page.evaluate("af.photos.every(p=>p.rating===0)")
     ctx.close()
-    print('PASS previous standalone catalog, original, preview, rating, newly read GPS and undo')
+    print('PASS previous standalone catalog, original, preview, rating, newly read GPS, DNG level, lens and undo')
 
 
 if __name__=='__main__':

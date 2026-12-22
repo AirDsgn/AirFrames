@@ -1,14 +1,99 @@
-"""Electronic levels and unambiguous lens IDs in synthetic camera JPEGs."""
+"""Electronic levels and unambiguous lens IDs in synthetic JPEGs and DNGs."""
+import base64
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 import argparse, json, struct, subprocess
-from PIL import Image
+from PIL import Image, TiffImagePlugin
 from bridgeqa import editor, portable
 from field_workflow import attach, ready, reload, click
 from metadata_export import download, tags
 from metadata_fixtures import picture
-from metadata_schema import validate
+
+
+def raw_target(path, ricoh):
+    """A one-plane LinearRaw with a private directory at the DNG root."""
+    ifd = TiffImagePlugin.ImageFileDirectory_v2()
+    model = 'RICOH GR IV Monochrome' if ricoh else 'PENTAX K-3 Mark III Monochrome'
+    code = (31, 8) if ricoh else (4, 24)
+    width, height = 480, 320
+    for key, value in [
+        (254,0), (262,34892), (271,'RICOH IMAGING COMPANY, LTD.'), (272,model), (274,1 if ricoh else 6),
+        (50706,bytes((1,4,0,0))), (50707,bytes((1,1,0,0))), (50708,model), (50714,128), (50717,16383),
+        (50740,extension(ricoh,code,b'II'))
+    ]:
+        if key in (50706,50707,50740):
+            ifd.tagtype[key] = 1
+        ifd[key] = value
+    r = TiffImagePlugin.IFDRational
+    ifd[34665] = {33434:r(1,125),33437:r(28,10),34855:320,37386:r(183,10) if ricoh else r(77),
+                  36867:'2026:12:19 14:55:'+('01' if ricoh else '38'),37521:'008',36881:'+03:00'}
+    line = b''.join((128 + 28*i).to_bytes(2,'little') for i in range(width))
+    Image.frombytes('I;16',(width,height),line*height).save(path,format='TIFF',tiffinfo=ifd)
+    return path
+
+
+def raw_check(p,out):
+    """Also used inside an actual WebView2 window. Only Pillow is required."""
+    files = [raw_target(out/'wide-level.dng', True), raw_target(out/'tele-level.dng', False)]
+    originals = [f.read_bytes() for f in files]
+    p.locator('#files').set_input_files(files)
+    ready(p, "(!af.imports.size&&shot('tele-level')&&shot('wide-level'))||af.errorLog.length", 90)
+    assert not p.evaluate('af.errorLog'), p.evaluate('af.errorLog')
+    assert p.evaluate("""()=>['tele-level','wide-level'].every(name=>{
+        const m=shot(name).meta;
+        return m.rawChannels===1&&m.linearBits===16&&m.codec.startsWith('LibRaw')&&
+            m.sources.roll==='electronic-level'&&m.sources.lens==='lens-id';
+    })""")
+    p.evaluate("af.select([shot('tele-level').id],shot('tele-level').id)")
+    click(p, 'i-meta')
+    assert 'smc PENTAX-FA 77mm F1.8 Limited · код объектива' in p.locator('#dialog').inner_text()
+    p.locator('.shot-info').get_by_text('Крен',exact=True).scroll_into_view_if_needed()
+    p.locator('#dialog').screenshot(path=out/'raw-level.png',animations='disabled')
+    p.keyboard.press('Escape')
+    outputs = p.evaluate("""async()=>{
+        const root=await navigator.storage.getDirectory();
+        const dir=await root.getDirectoryHandle('Level',{create:true});
+        await af.exporter.start([shot('wide-level'),shot('tele-level')],{format:'jpeg',mode:'full',
+            quality:.95,metadata:{camera:true,gps:false,time:'original',json:true}},true,dir);
+        const read=async name=>(await dir.getFileHandle(name)).getFile();
+        const {photos}=JSON.parse(await(await read('metadata.json')).text());
+        return Promise.all(photos.map(async row=>{
+            const jpeg=await read(row.relativePath);
+            const data=await new Promise((resolve,reject)=>{
+                const reader=new FileReader();
+                reader.onload=()=>resolve(reader.result.split(',')[1]);
+                reader.onerror=()=>reject(reader.error);
+                reader.readAsDataURL(jpeg);
+            });
+            return {row,data};
+        }));
+    }""")
+    assert len(outputs)==2
+    for item in outputs:
+        row = item['row']
+        wide = row['originalFileName']=='wide-level.dng'
+        assert row['monochrome'] and row['rollDeg']==(-1.5 if wide else .5)
+        assert row['pitchDeg']==(3.5 if wide else -1.5)
+        assert row['sources']['roll']==row['sources']['pitch']=='electronic-level'
+        assert row['lensModel']==('18.3mm F2.8' if wide else 'smc PENTAX-FA 77mm F1.8 Limited')
+        assert row['latitude'] is None and row['azimuthDeg'] is None
+        data=base64.b64decode(item['data'],validate=True)
+        assert b'PRIVATE-DO-NOT-COPY' not in data
+        with Image.open(BytesIO(data)) as image:
+            meta=image.getexif()
+            fields=meta.get_ifd(34665)
+            assert image.size==((480,320) if wide else (320,480)) and meta[274]==1
+            assert image.size==(row['exportedWidth'],row['exportedHeight'])
+            assert fields[42036]==row['lensModel'] and float(fields[37893])==row['pitchDeg']
+            assert fields[36867]=='2026:12:19 14:55:'+('01' if wide else '38')
+            assert fields[37521]=='008' and fields[36881]=='+03:00'
+            assert 37500 not in fields and 50740 not in meta and 34853 not in meta
+            lo,hi=image.convert('L').getextrema()
+            assert hi-lo>150
+    assert [f.read_bytes() for f in files]==originals
+    print('PASS two monochrome DNGs, 16-bit LibRaw, lens IDs, pitch, roll and delivered JPEGs',flush=True)
 
 
 def extension(ricoh, code, byte_order, *, invalid=False, unavailable=False):
@@ -50,6 +135,7 @@ def fixture(path, ricoh, code, *, standard=False, focal=None, byte_order=b'II', 
 
 
 def check(p, out):
+    from metadata_schema import validate
     with TemporaryDirectory() as folder:
         src = Path(folder)
         inputs = [fixture(src/'smc.jpg', False, [4, 24]),
@@ -120,6 +206,7 @@ def check(p, out):
                     assert not {42035,42036,37893,37500}.intersection(image.getexif().get_ifd(34665))
         assert not p.evaluate('af.errorLog')
         print('PASS real EXIF reader on lens codes, two level layouts, missing data and privacy')
+        raw_check(p, out)
 
 
 if __name__=='__main__':
