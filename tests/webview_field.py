@@ -136,6 +136,8 @@ def verify(p,out):
     p.keyboard.press('Escape')
     # Export to a real OPFS directory inside the isolated browser profile.
     # Pillow reads the delivered JPEG independently of the app's own parser.
+    checks=out/'photo-properties'
+    checks.mkdir(exist_ok=True)
     for public in (False,True):
         result=p.evaluate("""async hide=>{
             const root=await navigator.storage.getDirectory();
@@ -159,6 +161,7 @@ def verify(p,out):
         assert photo['gpsSource']==(None if public else 'gpx-interpolated')
         raw=base64.b64decode(result['encoded'],validate=True)
         assert b'DO-NOT-COPY' not in raw
+        (checks/('public.jpg' if public else 'geotagged.jpg')).write_bytes(raw)
         with Image.open(BytesIO(raw)) as image:
             meta=image.getexif()
             ex=meta.get_ifd(34665)
@@ -170,6 +173,10 @@ def verify(p,out):
                 gps=meta.get_ifd(34853)
                 assert 16 not in gps and 17 not in gps and float(gps[15])==270
         print('PASS public' if public else 'PASS geotagged','JPEG and JSON in the native workflow',flush=True)
+    if os.name=='nt':
+        script=Path(__file__).with_name('photo_properties.ps1').resolve()
+        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-STA','-File',str(script),
+                        '-Directory',str(checks.resolve())],check=True,timeout=45)
     raw_check(p,out)
     directory(p)
     assert not p.evaluate('af.errorLog') and not errors,errors
