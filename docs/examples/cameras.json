@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "projectId": "6084a334-4501-4485-bd40-925f842f37ff",
+  "cameras": [
+    {
+      "id": "ricoh-gr-iv-monochrome",
+      "make": "RICOH IMAGING COMPANY, LTD.",
+      "model": "RICOH GR IV Monochrome",
+      "sensorWidthMm": 23.3,
+      "sensorHeightMm": 15.5,
+      "sensorSource": "profile",
+      "monochrome": true
+    },
+    {
+      "id": "pentax-k-3-mark-iii-monochrome",
+      "make": "PENTAX",
+      "model": "PENTAX K-3 Mark III Monochrome",
+      "sensorWidthMm": 23.3,
+      "sensorHeightMm": 15.5,
+      "sensorSource": "profile",
+      "monochrome": true
+    }
+  ]
+}

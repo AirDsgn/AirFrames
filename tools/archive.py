@@ -9,8 +9,13 @@ from stage import APP, ROOT
 OUT = ROOT / "dist/release"
 
 def documents():
-    for name in ("LICENSE", "THIRD_PARTY.md","QUICKSTART.md"):
+    for name in ("LICENSE", "THIRD_PARTY.md","QUICKSTART.md","tools/join_volumes.py",
+                 "docs/FIELD_GUIDE.md","docs/METADATA.md","docs/schema/airframes-1.schema.json",
+                 "docs/examples/metadata.json","docs/examples/cameras.json","docs/examples/groups.json",
+                 "docs/examples/track.gpx"):
         yield name, ROOT/name, False
+    for path in sorted((ROOT/"docs/screenshots").glob("dialog-*.png")):
+        yield "docs/screenshots/"+path.name,path,False
     for p in sorted((ROOT/"licenses").iterdir()):
         if p.is_file():
             yield "licenses/"+p.name,p,False

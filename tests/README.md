@@ -2,6 +2,45 @@
 
 Этот каталог нужен для разработки и независимой проверки. **Для обычного запуска редактора Python, npm, Playwright, PyTorch и скачивание моделей не требуются.** Обычный запуск описан в [README](../README.md).
 
+## Проверка EXIF и фотосерий в 1.2.0
+
+Команды выполняются из корня проекта, в каталоге результатов остаются только локальные материалы. Для этого набора нужны Node.js 22+, Python 3.12, Playwright с Chromium, Pillow, NumPy, imagecodecs, tifffile и jsonschema из `tests/requirements.txt`. Установите ExifTool в PATH. Для независимого чтения использовалась версия 13.69. В Linux её можно развернуть в отдельной папке при наличии Perl.
+
+```bash
+npm install --prefix ../af-reader --ignore-scripts --no-fund --no-audit exiftool-vendored.pl@13.69.0
+export PATH="$PWD/../af-reader/node_modules/exiftool-vendored.pl/bin:$PATH"
+chmod +x ../af-reader/node_modules/exiftool-vendored.pl/bin/exiftool
+exiftool -ver
+python3 tools/build.py --check
+node tests/metadata.mjs --large
+out=../af-checks
+python3 tests/metadata_inputs.py "$out/headers"
+python3 tests/field_workflow.py "$out/field"
+python3 tests/local_gpx.py "$out/gpx"
+python3 tests/metadata_export.py "$out/exif"
+python3 tests/reconstruction.py "$out/package"
+python3 tests/monochrome.py "$out/mono"
+node tests/mono_plane.mjs "$out/mono"
+python3 tests/import_safety.py "$out/ingest"
+python3 tests/metadata_schema.py "$out"/{exif/{both,private},mono/raw,package/{art,series,metas,offline}}.zip
+```
+
+| Проверка | Что сравнивается |
+| --- | --- |
+| `metadata.mjs` | Углы для 18,3 мм и 77 мм, восемь ориентаций, кроп, часы, UTC, доли секунды, пропуски, скачки GPS, группировка и локальная проверка превью |
+| `metadata_inputs.py` | JPEG, PNG, TIFF, WebP, повреждённые и синтетические заголовки PEF, ORF, RW2, RAF и CR3. Это проверка чтения тегов. Полный RAW-кодек проверяется отдельно. |
+| `field_workflow.py` и `local_gpx.py` | Две камеры, ручная раскладка, выбор сессии, коррекция по паре, GPX 1.0 и 1.1, защита от внешних ссылок XML, перезапуск, ручное подтверждение и смена плана. В папке результатов остаются снимки диалогов |
+| `metadata_export.py` | ExifTool, совпадение сжатой части JPEG, пикселей PNG и WebP, 16-битного TIFF и профиля ICC, фильтры полей, имена, отсутствие GPS и повторный импорт |
+| `reconstruction.py` и `metadata_schema.py` | Фактические размеры и пути, две одноимённые фотографии, согласованные ID, полный и выборочный экспорт, отключённые оригиналы, фрагментация и обратная сборка |
+| `monochrome.py` и `mono_plane.mjs` | Два синтетических одноканальных DNG. Уровни сенсора до рендера и готовые снимки. Дополнительные аргументы для Node — предыдущая версия распакованного приложения, затем список исходных RAW для побайтного сравнения |
+| `import_safety.py` | Аварийная остановка перед индексацией, очистка после отмены, хеш оригинала, повторное разрешение, конфликт изменённого файла. Опция `--raw файл1.ARW файл2.ARW` включает реальные входы только для локальной проверки |
+
+`field_workflow.py`, `metadata_export.py`, `reconstruction.py`, `monochrome.py` и `import_safety.py` также принимают `--html путь/AirFrames.html` или `--native`. В Linux после `python3 tools/build.py --os linux --desktop --check` последний вариант запускает реальный сервер Desktop и проверяет его JS-мост в Chromium. Само нативное окно запускается в Windows посредством `AirFrames.exe --window-check`. Проверка включает запись и чтение EXIF с коррекцией GPX и удалёнными координатами в публичном варианте.
+
+Для автономной версии используется `python3 tests/portable_field.py путь/AirFrames.html ../af-offline`. Добавьте `--previous путь/старый.html` для миграции на том же адресе. При запрете `file://` опция `--document` передаёт единственный локальный документ через Playwright. Сеть отключена в обоих вариантах.
+
+Для большого каталога используйте `python3 tests/catalog_scale.py ../af-scale --count 50000 --operations`. Запуск создаёт отдельный временный профиль на диске. Оставьте несколько гигабайт свободного места. После шести реальных импортов тест копирует карточки с тестовыми миниатюрами. Измеряются запись и повторное открытие, видимые элементы, панорама, переход к последнему снимку, сортировка, экспорт одних описаний, оценка всей серии и отмена. Контроль чтения проверяет каждую оценку и наличие превью после операции. Не используйте этот замер для оценки времени проявки RAW.
+
 ## Подготовка
 
 Контрольный стенд использует Linux x86-64, CPython 3.12, Chromium 156 и Playwright 1.62. Измерения PSS опираются на Linux `/proc`. Для профилей нужен системный Little CMS 2. Эталонный декодер для камер требует компилятора C++17, заголовков и библиотек libjpeg и zlib. В Debian установите `liblcms2-2 g++ libjpeg-dev zlib1g-dev`. На контрольном стенде установлены заголовки и статическая библиотека IJG JPEG 9f. Если они расположены вне стандартных путей, передайте каталоги через `CPLUS_INCLUDE_PATH` и `LIBRARY_PATH`. Ниже команды выполняются из распакованной папки AirFrames.

@@ -9,4 +9,4 @@ onnx==1.18.0
 onnxruntime==1.32.0
 rawpy==0.28.0
 protobuf==7.37.0
-
+jsonschema==4.26.0

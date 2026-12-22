@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx creator="AirFrames" version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:af="urn:airframes:track:1">
+<trk>
+<name>cb69043c-9bf2-4522-9d5c-2ebf731235e2</name>
+<trkseg>
+<trkpt lat="50.25" lon="-7.5"><ele>12</ele><time>2026-12-19T11:55:00.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+<trkpt lat="50.2501" lon="-7.5"><ele>13</ele><time>2026-12-19T11:55:10.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+<trkpt lat="50.2502" lon="-7.5"><ele>14</ele><time>2026-12-19T11:55:20.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+<trkpt lat="50.2503" lon="-7.5"><ele>19</ele><time>2026-12-19T11:56:10.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+</trkseg>
+<trkseg>
+<trkpt lat="50.2504" lon="-7.5"><ele>19.5</ele><time>2026-12-19T11:56:15.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+<trkpt lat="50.2505" lon="-7.5"><ele>20.1</ele><time>2026-12-19T11:56:21.000Z</time><hdop>0.8</hdop><extensions><af:speed>1.1</af:speed><af:course>270</af:course><af:accuracy>3.2</af:accuracy></extensions></trkpt>
+</trkseg>
+</trk>
+</gpx>

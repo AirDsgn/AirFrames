@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0.0",
+  "projectId": "6084a334-4501-4485-bd40-925f842f37ff",
+  "groups": [
+    {
+      "id": "group-05bf3ba0-9c65-449d-9e0c-545d6f080c07",
+      "referencePhotoId": "05bf3ba0-9c65-449d-9e0c-545d6f080c07",
+      "members": [
+        {
+          "photoId": "daba43ca-9e2c-4155-ae68-ad25acfa84fd",
+          "status": "confirmed",
+          "method": "manual"
+        }
+      ]
+    }
+  ]
+}
