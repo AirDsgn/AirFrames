@@ -8,7 +8,7 @@ import argparse
 import base64
 import hashlib
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from io import BytesIO
 import os
 from pathlib import Path
@@ -32,8 +32,12 @@ def build_test_window(root, port):
     source = original.read_text(encoding='utf-8')
     before = 'loader.WithAdditionalBrowserArguments(gpuOptions)'
     assert source.count(before) == 1
+    # Keep the compositor active even when the hosted runner's desktop
+    # covers a resized window. These flags never enter the shipped binary.
     testing = (f' --remote-debugging-port={port} --remote-debugging-address=127.0.0.1'
-               ' --enable-unsafe-swiftshader --use-angle=swiftshader')
+               ' --enable-unsafe-swiftshader --use-angle=swiftshader'
+               ' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding'
+               ' --disable-background-timer-throttling')
     after = f'loader.WithAdditionalBrowserArguments(gpuOptions + "{testing}")'
     options = root / 'qa_window_windows.go'
     options.write_text(source.replace(before, after),encoding='utf-8')
@@ -105,7 +109,9 @@ def verify(p,out):
     p.on('pageerror',lambda e:errors.append(str(e)))
     p.set_viewport_size(dict(width=1366,height=768))
     field(p,fixtures(out/'fixtures'),out)
+    print('Restoring WebView2 viewport after narrow layout checks',flush=True)
     p.set_viewport_size(dict(width=1366,height=768))
+    p.wait_for_function("innerWidth===1366 && innerHeight===768 && !document.hidden",timeout=10000)
     p.evaluate("af.select([shot('A-002').id,shot('W-001').id])")
     click(p,'full-export')
     p.click('#metaOptions summary')
@@ -114,6 +120,7 @@ def verify(p,out):
     p.check('#keepGps')
     p.select_option('#keepTime','corrected')
     p.check('#withJson')
+    print('Checking the standard export dialog',flush=True)
     p.locator('#dialog').screenshot(path=out/'export.png',animations='disabled')
     p.check('#forPublic')
     assert not p.is_checked('#keepGps')
@@ -121,6 +128,7 @@ def verify(p,out):
     click(p,'reconstruction')
     assert p.input_value('#scope3D')=='selection'
     assert not p.is_checked('#gps3D') and not p.is_checked('#track3D')
+    print('Checking the reconstruction dialog',flush=True)
     p.locator('#dialog').screenshot(path=out/'reconstruction.png',animations='disabled')
     p.keyboard.press('Escape')
     # Export to a real OPFS directory inside the isolated browser profile.
@@ -172,6 +180,8 @@ if __name__=='__main__':
         try:
             verify(page,opt.out)
         except Exception:
-            if urlsplit(page.url).hostname=='localhost':
-                page.screenshot(path=opt.out/'failure.png',timeout=6000)
+            # A second timeout in screenshot() must not obscure the cause.
+            with suppress(Exception):
+                if urlsplit(page.url).hostname=='localhost':
+                    page.screenshot(path=opt.out/'failure.png',timeout=6000)
             raise

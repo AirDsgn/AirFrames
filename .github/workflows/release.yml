@@ -31,17 +31,17 @@ jobs:
       github.ref_type == 'tag' ||
       (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
       (github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
-    name: Web / Localhost · ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: Web / Localhost · ${{ matrix.os == 'darwin-cross' && 'macOS Universal (Linux)' || matrix.os }}
+    runs-on: ${{ matrix.os == 'darwin-cross' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os:
           - windows-latest
-          # Exercise the Intel slice in previews. Releases use the ARM runner.
-          # Both runners build and verify the same universal .app.
-          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'macos-15-intel' || 'macos-latest' }}"
+          # Opt-in for this preview only when hosted Macs are unavailable.
+          # Tags, main, manual runs and normal previews require a native Mac.
+          - "${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
           - ubuntu-latest
     env:
       PYTHONUTF8: "1"
@@ -60,7 +60,16 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Build and verify both macOS slices on Linux for a preview
+        if: matrix.os == 'darwin-cross'
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --no-self-update
+          cargo +1.85.1 install --locked --no-default-features --version '=0.29.0' apple-codesign
+          python tools/build.py --os darwin --release
       - name: Test host and package native applications
+        if: matrix.os != 'darwin-cross'
         run: python tools/build.py --release
       - name: Verify Go modules
         working-directory: build/runtime
@@ -71,11 +80,13 @@ jobs:
           python -m pip install --disable-pip-version-check pefile==2024.8.26
           python tests/verify_pe.py dist
       - name: Launch the shipped editor in Chromium
+        if: matrix.os != 'darwin-cross'
         run: |
           python -m pip install --disable-pip-version-check "playwright==1.62.0"
           python -m playwright install chromium --only-shell
           python tests/smoke.py
       - name: Check mixed cameras, local tracks and metadata in the bundled browser edition
+        if: matrix.os != 'darwin-cross'
         run: |
           python -m pip install --disable-pip-version-check "pillow>=11,<14"
           node tests/metadata.mjs --large
@@ -83,14 +94,14 @@ jobs:
           python tests/field_workflow.py build/checks/field
           python tests/local_gpx.py build/checks/tracks
       - name: Rebuild and verify the single-file editor
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         working-directory: standalone
         run: |
           npm ci --no-fund --no-audit
           python build.py --output ../dist/release/AirFrames.html
           python verify.py ../dist/release/AirFrames.html
       - name: Exercise rename, history and downloads on the packaged editors
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         run: |
           python tests/rename.py
           python tests/about.py
@@ -99,14 +110,14 @@ jobs:
           python tests/rename.py --desktop
           python tests/about.py --desktop
       - name: Get the previous standalone catalog implementation for the preview migration check
-        if: runner.os == 'Linux' && github.ref == 'refs/heads/feature/photo-metadata-gpx-3d'
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/feature/photo-metadata-gpx-3d'
         uses: actions/checkout@v6
         with:
           ref: 35abf597ba252eec8aebec18caa4ede73ee02ef8
           path: build/baseline
           persist-credentials: false
       - name: Read exported EXIF independently and validate the reconstruction packages
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -euo pipefail
