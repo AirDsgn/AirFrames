@@ -188,8 +188,19 @@ def references(p,root,out,raw):
         download(p,target,"()=>af.exporter.start([af.active],{format:'jpeg',mode:'long',longEdge:1000,quality:.92,single:true})")
         original=tags(path,False)
         result=tags(target)
-        for key in ['IFD0:Make','IFD0:Model','ExifIFD:DateTimeOriginal','ExifIFD:ISO','ExifIFD:FocalLength','ExifIFD:LensModel']:
-            if key in original:assert original[key]==result.get(key),(key,original[key],result.get(key))
+        fields=['IFD0:Make','IFD0:Model']+['ExifIFD:'+name for name in (
+            'DateTimeOriginal','SubSecTimeOriginal','OffsetTimeOriginal','LensMake','LensModel',
+            'ISO','FocalLength','FocalLengthIn35mmFormat','FNumber','ExposureTime','ExposureCompensation',
+            'ExposureProgram','ExposureMode','Flash','MeteringMode','WhiteBalance','DigitalZoomRatio')]
+        if original.get('ExifIFD:LensInfo') and 'undef' not in str(original['ExifIFD:LensInfo']).lower():
+            fields.append('ExifIFD:LensInfo')
+        matched=0
+        for key in fields:
+            if key not in original:continue
+            if key in ('ExifIFD:DigitalZoomRatio','ExifIFD:FocalLengthIn35mmFormat') and not original[key]:continue
+            assert original[key]==result.get(key),(key,original[key],result.get(key))
+            matched+=1
+        print('PASS real RAW',index+1,'preserved photographic fields',matched,flush=True)
         assert result['IFD0:Orientation']==1
         assert all('SerialNumber' not in k and 'MakerNote' not in k for k in result)
         p.evaluate('()=>af.exitDetail()')

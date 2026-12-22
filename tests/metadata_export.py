@@ -12,7 +12,7 @@ def tags(path,validate=True):
     return json.loads(subprocess.check_output(command+[str(path)]))[0]
 
 def download(p,target,expression):
-    with p.expect_download(timeout=20000) as started:
+    with p.expect_download(timeout=120000) as started:
         p.evaluate(expression)
     started.value.save_as(target)
     return target

@@ -18,6 +18,7 @@ python3 tests/metadata_inputs.py "$out/headers"
 python3 tests/field_workflow.py "$out/field"
 python3 tests/local_gpx.py "$out/gpx"
 python3 tests/metadata_export.py "$out/exif"
+python3 tests/metadata_privacy.py "$out/privacy"
 python3 tests/reconstruction.py "$out/package"
 python3 tests/volumes.py
 python3 tests/monochrome.py "$out/mono"
@@ -29,6 +30,7 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},mono
 | Проверка | Что сравнивается |
 | --- | --- |
 | `volumes.py` | Независимое чтение четырёх ZIP с лимитом 28 МиБ. Проверяем точную границу, SHA-256 после сборки 64 МиБ, ошибку при порче и пропуске части, сохранность существующего файла. Нужны 300 МиБ временного пространства. |
+| `metadata_privacy.py` | Первое сохранение JPEG без изменения настроек, разрешение GPS в одном проекте, отдельный режим для веба, переключение проектов и две перезагрузки. Публичные JPEG и JSON сохраняют время и камеру. |
 | `metadata.mjs` | Углы для 18,3 мм и 77 мм, восемь ориентаций, кроп, часы, UTC, доли секунды, пропуски, скачки GPS, группировка и локальная проверка превью |
 | `metadata_inputs.py` | JPEG, PNG, TIFF, WebP, повреждённые и синтетические заголовки PEF, ORF, RW2, RAF и CR3. Это проверка чтения тегов. Полный RAW-кодек проверяется отдельно. |
 | `field_workflow.py` и `local_gpx.py` | Две камеры, ручная раскладка, выбор сессии, коррекция по паре, GPX 1.0 и 1.1, защита от внешних ссылок XML, перезапуск, ручное подтверждение и смена плана. В папке результатов остаются снимки диалогов |

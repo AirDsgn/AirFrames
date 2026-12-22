@@ -17,7 +17,9 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && 'preview-metadata' || github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
-  cancel-in-progress: false
+  # A queued preview of an older revision must not block its own fix.
+  # Release tags and main builds keep their original serialized behavior.
+  cancel-in-progress: ${{ github.ref == 'refs/heads/feature/photo-metadata-gpx-3d' && contains(github.event.head_commit.message, '[build]') }}
 
 jobs:
   build:
@@ -87,6 +89,13 @@ jobs:
           python tools/build.py --os linux --desktop --check
           python tests/rename.py --desktop
           python tests/about.py --desktop
+      - name: Get the previous standalone catalog implementation for the preview migration check
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/feature/photo-metadata-gpx-3d'
+        uses: actions/checkout@v6
+        with:
+          ref: 35abf597ba252eec8aebec18caa4ede73ee02ef8
+          path: build/baseline
+          persist-credentials: false
       - name: Read exported EXIF independently and validate the reconstruction packages
         if: runner.os == 'Linux'
         shell: bash
@@ -104,14 +113,20 @@ jobs:
             if [[ $edition == html ]]; then args=(--html dist/release/AirFrames.html); fi
             if [[ $edition != web ]]; then python tests/field_workflow.py "$out/field" "${args[@]}"; fi
             python tests/metadata_export.py "$out/exif" "${args[@]}"
+            python tests/metadata_privacy.py "$out/privacy" "${args[@]}"
             python tests/reconstruction.py "$out/3d" "${args[@]}"
             python tests/monochrome.py "$out/mono" "${args[@]}"
             python tests/import_safety.py "$out/safety" "${args[@]}"
-            python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},mono/raw,3d/{series,art,metas,offline}}.zip
+            python tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},privacy/public,mono/raw,3d/{series,art,metas,offline}}.zip
           done
           node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"
           python tests/volumes.py
-          python tests/portable_field.py dist/release/AirFrames.html "$RUNNER_TEMP/checks/file"
+          previous=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/photo-metadata-gpx-3d ]]; then
+            python build/baseline/standalone/build.py --esbuild "$GITHUB_WORKSPACE/standalone/node_modules/.bin/esbuild" --output "$RUNNER_TEMP/previous.html"
+            previous=(--previous "$RUNNER_TEMP/previous.html")
+          fi
+          python tests/portable_field.py dist/release/AirFrames.html "$RUNNER_TEMP/checks/file" "${previous[@]}"
       - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.os }}
