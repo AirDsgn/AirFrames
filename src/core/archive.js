@@ -4,7 +4,7 @@ const table=Uint32Array.from({length:256},(_,n)=>{
   for(let i=0;i<8;i++)n=n&1?(n>>>1)^0xedb88320:n>>>1;
   return n;
 });
-export async function crc32(blob,signal) {
+export async function crc32(blob,signal,onChunk) {
   let state=0xffffffff;
   const reader=blob.stream().getReader();
   try{
@@ -13,6 +13,7 @@ export async function crc32(blob,signal) {
       const {done,value}=await reader.read();
       if(done)break;
       for(let i=0;i<value.length;i++)state=table[(state^value[i])&255]^(state>>>8);
+      onChunk?.(value.byteLength);
     }
     return (state^0xffffffff)>>>0;
   }finally{reader.releaseLock();}

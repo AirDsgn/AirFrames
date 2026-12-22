@@ -42,5 +42,5 @@ def package_desktop(binaries):
         rows=[(root+path.name,path,True),(root+'ffmpeg.exe',path.parent/'ffmpeg.exe',True),
               (root+'benchmark_windows_gpu.bat',ROOT/'benchmark_windows_gpu.bat',False),
               (root+'DESKTOP.md',ROOT/'desktop/README.md',False)]
-        rows.extend((root+entry,p,mode) for entry,p,mode in documents())
+        rows.extend((root+entry,p,mode) for entry,p,mode in documents(windows=True))
         write_archive(name,rows)

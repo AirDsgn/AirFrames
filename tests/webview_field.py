@@ -21,6 +21,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 from field_workflow import click, field, fixtures
 from camera_level import raw_check
+from restore_parts import directory
 
 
 def build_test_window(root, port):
@@ -168,6 +169,7 @@ def verify(p,out):
                 assert 16 not in gps and 17 not in gps and float(gps[15])==270
         print('PASS public' if public else 'PASS geotagged','JPEG and JSON in the native workflow',flush=True)
     raw_check(p,out)
+    directory(p)
     assert not p.evaluate('af.errorLog') and not errors,errors
 
 

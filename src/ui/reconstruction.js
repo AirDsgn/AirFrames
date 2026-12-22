@@ -45,7 +45,7 @@ export function reconstructionDialog(owner){
       (disk?option('folder','Папка проекта',prefs.destination):'')+option('zip','ZIP',prefs.destination)+option('parts','ZIP по частям',prefs.destination)+'</select></label>'+
       '<label class="field" id="splitField">До, МиБ<input type="number" id="split3D" min="1" max="4095" value="'+prefs.splitMiB+'" required></label>'+
       (disk?check('disk3D','Писать ZIP сразу на диск',!!prefs.stream):'')+'</div>'+
-      '<small id="splitHint" hidden>Каждая часть открывается отдельно. Если один файл больше лимита, для сборки его фрагментов понадобится tools/join_volumes.py.</small>'+
+      '<small id="splitHint" hidden>Каждая часть открывается отдельно. Если один файл больше лимита, распакуйте все ZIP в общую папку и откройте «Настройки → Собрать файлы из частей».</small>'+
       '<div class="survey-note" id="packageHint" aria-live="polite"></div></form>',
     footer:button('close-dialog','','Отмена','secondary')+'<button type="submit" form="packageForm" id="begin3D" class="primary">'+icon('download',16)+'<span></span></button>'});
   const form=$('#packageForm'),dest=$('#destination3D'),only=$('#onlyJson'),gps=$('#gps3D'),track=$('#track3D'),stream=$('#disk3D');
@@ -164,7 +164,7 @@ export async function exportReconstruction(owner,photos,settings,useFolder,handl
     owner.last={...result,settings,time,fps:photos.length/Math.max(.001,time)};
     if(downloads.length===1)download(downloads[0].name,downloads[0].blob);
     else if(downloads.length)links(downloads);
-    const note=result.fragments?' · файлов по частям '+result.fragments+'. Используйте tools/join_volumes.py.':'';
+    const note=result.fragments?' · файлов по частям '+result.fragments+'. Откройте «Настройки → Собрать файлы из частей».':'';
     notify('Пакет готов · '+plural(photos.length)+' · '+duration(time)+note,'success',7000);
     return owner.last;
   }catch(e){

@@ -23,6 +23,7 @@ python3 tests/camera_level.py "$out/level"
 python3 tests/metadata_privacy.py "$out/privacy"
 python3 tests/reconstruction.py "$out/package"
 python3 tests/volumes.py
+python3 tests/restore_parts.py "$out/reassembly"
 python3 tests/monochrome.py "$out/mono"
 python3 tests/catalog_only.py "$out/catalog-only"
 node tests/mono_plane.mjs "$out/mono"
@@ -33,6 +34,8 @@ python3 tests/metadata_schema.py "$out"/{exif/{both,private,early,early-3d},priv
 
 | Проверка | Что сравнивается |
 | --- | --- |
+| `restore_parts.py` | Сборка в AirFrames с записью через File System Access в OPFS и через загрузки браузера. Проверяются исходные байты JPEG и JSON, прерывание и повтор, пропуски, искажения и недопустимые имена. Интерфейс проверяется при ширине 1280, 390 и 320 px, включая `--html` и `--native`. |
+| `camera_volumes.py` | Необязательная проверка с реальными файлами. Запустите `python3 tests/camera_volumes.py ПАПКА` с проверенными CC0 `3115.DNG`, `7081.DNG`, `7082.PEF`. Две карты, шесть кадров, план до проявки, JPEG 100%, ZIP по 28 МиБ, SHA-256 результатов двух способов сборки и EXIF всех фотографий. Нужны ExifTool и место для временных данных. |
 | `volumes.py` | Независимое чтение четырёх ZIP с лимитом 28 МиБ. Проверяем точную границу, SHA-256 после сборки 64 МиБ, ошибку при порче и пропуске части, сохранность существующего файла. Нужны 300 МиБ временного пространства. |
 | `metadata_privacy.py` | Первое сохранение JPEG без изменения настроек, разрешение GPS в одном проекте, отдельный режим для веба, переключение проектов и две перезагрузки. Публичные JPEG и JSON сохраняют время и камеру. Отдельный круг импорта и экспорта проверяет ISO 102400, девять знаков долей секунды, UTC+05:45 и нулевые значения долготы, высоты и углов. |
 | `batch_exif.py` | Включает `linked_scale.py` и два полных экспорта небольшой серии. Сравнивает время каждой экспозиции, камеру, фокусное, ISO, GPS, порядок и постоянные ID в архивном и публичном вариантах. ExifTool читает все JPEG. Для каждого ID отдельно сверяется SHA-256 сжатых данных после маркера SOS. Для проверки только индекса на больших объёмах используйте `linked_scale.py`. |

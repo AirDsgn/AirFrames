@@ -22,6 +22,13 @@ export function titleStem(input) {
 
 export const nameKey=value=>value.normalize('NFC').toLowerCase();
 
+// A name used for recovery must already be safe. Never silently redirect
+// a manifest to a different file by sanitizing or truncating its leaf.
+export function safeLeaf(name) {
+  return typeof name==='string'&&name.length>0&&name.replace(banned,'_')===name&&
+    !device.test(name)&&!/^\.|[. ]$/.test(name)&&encoder.encode(name).length<=255;
+}
+
 export function photoStem(photo) {
   const name=photo.displayName||photo.name;
   // A custom name may contain dots. Strip only a known media suffix.

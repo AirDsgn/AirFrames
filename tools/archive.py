@@ -9,19 +9,24 @@ from stage import APP, ROOT
 
 OUT = ROOT / "dist/release"
 
-def documents():
+def documents(*, windows=False):
+    # Archive entry order affects the checksum. A Windows build made on
+    # Linux must sort the same way as one produced by a Windows runner.
+    def order(path):
+        return (path.name.casefold(), path.name) if windows else path.name
+
     for name in ("LICENSE", "THIRD_PARTY.md","QUICKSTART.md","tools/join_volumes.py",
                  "docs/FIELD_GUIDE.md","docs/METADATA.md","docs/schema/airframes-1.schema.json",
                  "docs/examples/metadata.json","docs/examples/cameras.json","docs/examples/groups.json",
                  "docs/examples/track.gpx"):
         yield name, ROOT/name, False
-    for path in sorted((ROOT/"docs/screenshots").glob("dialog-*.png")):
+    for path in sorted((ROOT/"docs/screenshots").glob("dialog-*.png"), key=order):
         yield "docs/screenshots/"+path.name,path,False
-    for p in sorted((ROOT/"licenses").iterdir()):
+    for p in sorted((ROOT/"licenses").iterdir(), key=order):
         if p.is_file():
             yield "licenses/"+p.name,p,False
     # LibRaw CDDL source and wrapper travel with every platform release.
-    for p in sorted((ROOT/"wasm/src").iterdir()):
+    for p in sorted((ROOT/"wasm/src").iterdir(), key=order):
         if p.name in ("libraw.tar.gz","decoder.cpp","file_stream.hpp","build.sh"):
             yield "wasm/src/"+p.name,p,False
 
@@ -85,6 +90,6 @@ def package(target,binaries,application):
     for arch,path in binaries.items():
         name=("Windows" if target=="windows" else "Linux")+("-ARM64" if arch=="arm64" else "")
         rows=[(APP+"/"+path.name,path,True)]
-        rows.extend((APP+"/"+entry,p,mode) for entry,p,mode in documents())
+        rows.extend((APP+"/"+entry,p,mode) for entry,p,mode in documents(windows=target=="windows"))
         write_archive(name,rows,tar=target=="linux")
 
