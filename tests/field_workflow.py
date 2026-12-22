@@ -49,6 +49,8 @@ def field(p,root,out):
     def audit(name):
         p.wait_for_timeout(190)
         p.screenshot(path=out/(name+'.png'))
+        if name in ('sync','routes','groups','compare'):
+            p.locator('#dialog').screenshot(path=out/('dialog-'+name+'.png'),animations='disabled')
         overflows=p.evaluate("""()=>[...document.querySelectorAll('#dialog .modal-content,#dialog .modal-footer,#dialog button:not(.link-item),#dialog label,#dialog .survey-note,#dialog .metadata')].filter(n=>n.clientWidth>0&&n.scrollWidth>n.clientWidth+3).map(n=>[n.tagName,n.className,n.clientWidth,n.scrollWidth])""")
         if overflows: print('Layout',name,overflows,flush=True)
     load(p,root)
@@ -99,6 +101,7 @@ def field(p,root,out):
     click(p,'route-apply')
     assert p.evaluate("!af.survey.position(shot('A-003')).gps")
     p.evaluate('af.historyStep()')
+    assert p.evaluate("af.survey.position(shot('A-003')).gps?.source==='gpx-interpolated'")
     click(p,'project-options')
     click(p,'survey-groups')
     click(p,'suggest')

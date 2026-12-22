@@ -36,7 +36,7 @@ export class WorkerPool {
     const neural=kind==='render'&&payload.state.neural.engine==='onnx';
     const reuse=neural?JSON.stringify([payload.id,payload.w,payload.h,payload.rect,payload.state.crop,payload.state.neural]):null;
     if(key) this.cancelPending(key,reuse);
-    const stop=key&&(neural||kind==='presets')&&typeof SharedArrayBuffer!=='undefined'
+    const stop=key&&(neural||kind==='presets'||kind==='index')&&typeof SharedArrayBuffer!=='undefined'
       ?new Int32Array(new SharedArrayBuffer(4)):null;
     return new Promise((resolve,reject)=>{
       this.queue.push({seq:++this.next,kind,payload,oninfo,key,priority,resolve,reject,transfer,stop,reuse});
@@ -65,6 +65,11 @@ export class WorkerPool {
       if(task.key!==key) return true;
       task.reject(new DOMException('Заменено новым запросом','AbortError'));return false;
     });
+  }
+  cancelTasks(){
+    const keys=new Set(this.queue.map(t=>t.key));
+    for(const {task} of this.workers)if(task)keys.add(task.key);
+    for(const key of keys)this.cancelPending(key);
   }
   close() {
     const reason=new DOMException('Обработка остановлена','AbortError');

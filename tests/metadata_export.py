@@ -83,6 +83,7 @@ def check(p,root,out):
     p.check('#withJson')
     p.select_option('#keepTime','corrected')
     p.screenshot(path=out/'full.png')
+    p.locator('#dialog').screenshot(path=out/'dialog-full.png',animations='disabled')
     with p.expect_download() as started:
         click(p,'zip','#dialog')
     started.value.save_as(out/'both.zip')

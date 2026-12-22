@@ -1,20 +1,23 @@
 // Catalog descriptors live in IDB. Originals, linear preview caches and model files live in OPFS.
-const stores=['projects','photos','history','presets','models','preferences','cleanup','routes','ingest','folders'];
+const stores=['projects','photos','photoData','history','presets','models','preferences','cleanup','routes','ingest','folders'];
 const request=req=>new Promise((resolve,reject)=>{
   req.onsuccess=()=>resolve(req.result);
   req.onerror=()=>reject(req.error);
 });
 export class Catalog {
   async open() {
-    const req=indexedDB.open('airframes-local',3);
+    const req=indexedDB.open('airframes-local',4);
+    this.thumbnails=new Map();
     req.onupgradeneeded=()=>{
       for(const name of stores) {
         if(req.result.objectStoreNames.contains(name))continue;
         const store=req.result.createObjectStore(name,{keyPath:'id'});
-        if(['photos','routes','ingest','folders'].includes(name))store.createIndex('project','project');
+        if(['photos','photoData','routes','ingest','folders'].includes(name))store.createIndex('project','project');
       }
-      const photos=req.transaction.objectStore('photos');
-      if(!photos.indexNames.contains('projectPage'))photos.createIndex('projectPage',['project','id']);
+      for(const name of ['photos','photoData']){
+        const photos=req.transaction.objectStore(name);
+        if(!photos.indexNames.contains('projectPage'))photos.createIndex('projectPage',['project','id']);
+      }
     };
     req.onblocked=()=>this.onblocked?.();
     this.db=await request(req);
@@ -27,9 +30,40 @@ export class Catalog {
     this.resuming=this.finishRemoval(queued.map(row=>row.id));
     return this;
   }
-  get(table,id) {return request(this.db.transaction(table).objectStore(table).get(id));}
-  all(table) {return request(this.db.transaction(table).objectStore(table).getAll());}
+  // The original photos store owns one thumbnail per ID. A legacy row also
+  // contains its descriptor. On its first edit the separate descriptor wins
+  // without having to rewrite even one Blob during a database upgrade.
+  remember(id,project,thumb){
+    if(thumb instanceof Blob)this.thumbnails.set(id,{project,ref:new WeakRef(thumb)});
+    else this.thumbnails.delete(id);
+  }
+  async readPhotos(read,one=false){
+    const tx=this.db.transaction(['photos','photoData']);
+    const [base,latest]=await Promise.all(['photos','photoData'].map(name=>request(read(tx.objectStore(name)))));
+    const combine=(row,data)=>{
+      if(!row)return;
+      if(!one||!this.thumbnails.has(row.id))this.remember(row.id,row.project,row.thumb);
+      if(!data)return row;
+      if(data.project!==row.project)throw Error('Неверный проект в записи фотографии.');
+      data.thumb=row.thumb;
+      return data;
+    };
+    if(one)return combine(base,latest);
+    // Both indexes have the same bounds and order. A descriptor is always
+    // written with its owner. Pre-upgrade rows can only omit descriptors.
+    const entries=new Map(latest.map(p=>[p.id,p]));
+    return base.map(p=>combine(p,entries.get(p.id)));
+  }
+  get(table,id) {
+    if(table==='photos')return this.readPhotos(s=>s.get(id),true);
+    return request(this.db.transaction(table).objectStore(table).get(id));
+  }
+  all(table) {
+    if(table==='photos')return this.readPhotos(s=>s.getAll());
+    return request(this.db.transaction(table).objectStore(table).getAll());
+  }
   related(table,id,keys=false){
+    if(table==='photos'&&!keys)return this.readPhotos(s=>s.index('project').getAll(id));
     const index=this.db.transaction(table).objectStore(table).index('project');
     return request(keys?index.getAllKeys(id):index.getAll(id));
   }
@@ -40,8 +74,7 @@ export class Catalog {
     let from=[id];
     for(;;){
       const range=IDBKeyRange.bound(from,[id,[]],from.length>1,true);
-      const index=this.db.transaction('photos').objectStore('photos').index('projectPage');
-      const page=await request(index.getAll(range,384));
+      const page=await this.readPhotos(s=>s.index('projectPage').getAll(range,384));
       rows.push(...page);
       progress?.(rows.length);
       if(page.length<384)return rows;
@@ -51,10 +84,15 @@ export class Catalog {
   async write(upserts={},removals={}) {
     const keys=[...new Set([...Object.keys(upserts),...Object.keys(removals)])];
     if(!keys.length) return;
-    const tx=this.db.transaction(keys,'readwrite');
+    const tx=this.db.transaction(keys.includes('photos')?[...keys,'photoData']:keys,'readwrite');
+    const thumbnails=this.thumbnails,changed=[];
     let failure;
     const done=new Promise((resolve,reject)=>{
-      tx.oncomplete=()=>resolve();
+      tx.oncomplete=()=>{
+        for(const {id,project,thumb} of changed)this.remember(id,project,thumb);
+        for(const id of removals.photos||[])this.thumbnails.delete(id);
+        resolve();
+      };
       tx.onabort=()=>reject(failure||tx.error||new Error('Запись каталога прервана'));
     });
     // Queue a bounded number of structured clones at a time. An IDB
@@ -63,11 +101,30 @@ export class Catalog {
     function* requests(){
       for(const [table,values] of Object.entries(upserts)){
         const store=tx.objectStore(table);
-        for(const item of values)yield store.put(item);
+        if(table!=='photos'){
+          for(const item of values)yield store.put(item);
+          continue;
+        }
+        const descriptors=tx.objectStore('photoData');
+        for(const item of values){
+          const {thumb,...data}=item;
+          const known=thumbnails.get(data.id);
+          // A 50k-frame rating must not enqueue 50k Blob copies in one
+          // transaction. Weak references never pin a closed project's media.
+          if(!known||known.project!==data.project||!thumb||known.ref.deref()!==thumb){
+            const row={id:data.id,project:data.project,thumb};
+            yield store.put(row);
+            changed.push(row);
+          }
+          yield descriptors.put(data);
+        }
       }
       for(const [table,ids] of Object.entries(removals)){
         const store=tx.objectStore(table);
-        for(const id of ids)yield store.delete(id);
+        for(const id of ids){
+          yield store.delete(id);
+          if(table==='photos')yield tx.objectStore('photoData').delete(id);
+        }
       }
     }
     const next=requests();
@@ -111,21 +168,25 @@ export class Catalog {
     // A worker may finish after a second edit, a new cover, a rename,
     // or deletion. Read the latest pair and patch only the generated pixels
     // in a single transaction, never a stale snapshot of the project.
-    const tx=this.db.transaction(['projects','photos'],'readwrite');
-    const projects=tx.objectStore('projects'),photos=tx.objectStore('photos');
-    const p=projects.get(projectId),f=photos.get(photoId);
+    const tx=this.db.transaction(['projects','photos','photoData'],'readwrite');
+    const projects=tx.objectStore('projects'),photos=tx.objectStore('photos'),descriptors=tx.objectStore('photoData');
+    const p=projects.get(projectId),f=photos.get(photoId),d=descriptors.get(photoId);
     return new Promise((resolve,reject)=>{
       let loaded=0,updated=false;
       tx.onabort=()=>reject(tx.error||new Error('Не удалось обновить обложку проекта'));
-      tx.oncomplete=()=>resolve(updated);
-      p.onsuccess=f.onsuccess=()=>{
-        if(++loaded!==2)return;
-        const project=p.result,photo=f.result;
-        if(!photo||!project||photo.project!==projectId||photo.revision!==revision||
+      tx.oncomplete=()=>{
+        if(updated)this.remember(photoId,projectId,thumb);
+        resolve(updated);
+      };
+      p.onsuccess=f.onsuccess=d.onsuccess=()=>{
+        if(++loaded!==3)return;
+        const project=p.result,photo=d.result||f.result;
+        if(!f.result||!project||photo.project!==projectId||photo.revision!==revision||
            project.coverId!==photoId||project.coverRevision!==revision)return;
-        Object.assign(photo,{thumb,thumbRevision:revision});
+        delete photo.thumb;
+        photo.thumbRevision=revision;
         Object.assign(project,{cover:thumb,coverDrawn:revision});
-        photos.put(photo);projects.put(project);updated=true;
+        photos.put({id:photoId,project:projectId,thumb});descriptors.put(photo);projects.put(project);updated=true;
       };
     });
   }

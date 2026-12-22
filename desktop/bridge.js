@@ -39,7 +39,33 @@
     }finally{finished=true;clearInterval(timer);}
   }
   Object.defineProperty(window,'airDesktop',{value:Object.freeze({encode})});
-  const ready=setInterval(()=>{
+  // --window-check runs inside the actual WebView2 engine. Never touch a
+  // user's catalog or request file permissions in this smoke test.
+  async function checkPhoto(){
+    const module=name=>import(origin+'/src/metadata/'+name+'.js');
+    const [{tagOutput},{readMetadata},{adjustClock,instant},{parseTrack,buildTrackIndex,matchTrack}]=
+      await Promise.all(['exif','read','time','gpx'].map(module));
+    const canvas=new OffscreenCanvas(24,18);
+    canvas.getContext('2d').fillRect(0,0,24,18);
+    const base=await canvas.convertToBlob({type:'image/jpeg'});
+    const input={model:'AirFrames test',focal:18.3,clock:{wall:'2026-01-01T12:00:37',fraction:'125',offset:180}};
+    const corrected=adjustClock(input.clock,{seconds:-37});
+    const xml='<gpx version="1.1"><trk><trkseg><trkpt lat="10" lon="20"><time>2026-01-01T09:00:00Z</time></trkpt>'+
+      '<trkpt lat="10" lon="20.0001"><time>2026-01-01T09:00:01Z</time></trkpt></trkseg></trk></gpx>';
+    const track=await parseTrack(new File([xml],'test.gpx'),'test',new AbortController().signal);
+    const gps=matchTrack(buildTrackIndex([track]),instant(corrected));
+    const output=async hide=>{
+      const metadata={gps:true,public:hide,time:'corrected'};
+      const blob=await tagOutput(base,input,24,18,{metadata,capture:{gps,corrected}});
+      return readMetadata(new File([blob],'test.jpg',{type:blob.type}));
+    };
+    const m=await output(false);
+    if(m.model!==input.model||m.focal!==18.3||m.width!==24||m.orientation!==1||
+       m.date!=='2026-01-01T12:00:00.125+03:00'||m.gps?.source!=='gpx-interpolated'||
+       Math.abs(m.gps.longitude-20.0000125)>1e-7||(await output(true)).gps)
+      throw Error('WebView2: JPEG metadata self-check failed');
+  }
+  const ready=setInterval(async()=>{
     let loaded=false;
     try{
       loaded=app==='AirFrames'?document.querySelector('#app')?.dataset.ready==='true'&&crossOriginIsolated:
@@ -48,6 +74,7 @@
     if(!loaded)return;
     clearInterval(ready);
     if(check&&(!isSecureContext||!indexedDB||!document.title.includes(app)||!window.airDesktop?.encode))return;
+    if(check&&app==='AirFrames')await checkPhoto();
     void call('ready','window-ready').catch(()=>{});
   },150);
 })(__ORIGIN__,__KEY__,__APP__,__CHECK__);

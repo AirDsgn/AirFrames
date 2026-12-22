@@ -142,7 +142,7 @@ class AirFrames {
     this.clearThumbJobs();
     this.selection.clear();this.activeId=null;this.project=null;
     this.detail.close();this.board.reset();this.rail.reset();this.inspector.hide();
-    this.index.clear();this.photos=[];
+    this.index.clear();this.photos=[];this.db.thumbnails.clear();
     this.survey.reset();
     this.home.show('projects');this.rail.layout();
     window.history.replaceState(null,'',location.pathname+location.search);

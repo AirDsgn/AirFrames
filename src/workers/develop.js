@@ -106,9 +106,10 @@ async function cardPreview(data,source){
   }
   return {thumb,tile:await contactTile(thumb),calibration};
 }
-async function indexFile(data,signal) {
+async function indexFile(data,signal,check) {
   const {file,name}=data;
   const meta=await readMetadata(file);
+  check();
   const format=extension(name);
   if(data.linked&&rawTypes.includes(format)&&meta.exifWidth>0&&meta.exifHeight>0){
     const cover=await embeddedPreview(file);
@@ -127,8 +128,10 @@ async function indexFile(data,signal) {
     const cover=await embeddedPreview(file);
     if(cover) {meta.previewBytes=cover.size;signal({phase:'preview',cover,meta});}
   }
+  check();
   renderer??=await createRenderer({lazy:true});
   const frame=await decode(file,name,{meta});
+  check();
   signal({phase:'rendering',meta:frame.meta});
   const src=await renderer.gpu.upload(frame);
   let proxy;
@@ -142,7 +145,9 @@ async function indexFile(data,signal) {
       if(step<=mark)return;
       mark=step;signal({phase:'rows',rows,height});
     });
+    check();
     frame.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy);
+    check();
     signal({phase:'rows',rows:proxy.h,height:proxy.h});
     const thumb=await thumbnail(proxy,state);
     return {meta:frame.meta,state,thumb,tile:await contactTile(thumb)};
@@ -163,7 +168,7 @@ async function work(kind,data,signal,check) {
     if(!data.ids?.length) await network.dispose();
     return {retained};
   }
-  if(kind==='index')return await indexFile(data,signal);
+  if(kind==='index')return await indexFile(data,signal,check);
   renderer??=await createRenderer({lazy:true});
   const gpu=renderer.gpu;
   if(kind==='stats') return {...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison};

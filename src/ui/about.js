@@ -17,7 +17,7 @@ export function installProductInfo(tools,logo) {
       <span class="air-logo" aria-hidden="true"></span>
       <span><span class="air-caption">О продукте</span>
       <strong>AirFrames</strong></span>
-      <span class="air-version">1.1.3</span>
+      <span class="air-version">1.2.0</span>
     </div>
     <p>Отбор фото, проявка RAW и экспорт серий на одном полотне.</p>
     <div class="air-credit">

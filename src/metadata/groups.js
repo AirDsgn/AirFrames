@@ -1,4 +1,4 @@
-import {capture,cameraId,instant} from './time.js';
+import {capture,cameraId,instant,differenceSeconds} from './time.js';
 import {distanceM,locationFor} from './gpx.js';
 import {sensorFor} from './optics.js';
 
@@ -17,12 +17,25 @@ function focalLength(p,project){
   const s=sensorFor(m,project);
   return s.width?m.focal*Math.hypot(36,24)*Math.max(1,m.digitalZoom||1)/Math.hypot(s.width,s.height):m.focal;
 }
+function alongTrack(a,b){
+  return a?.trackId&&a.trackId===b?.trackId&&a.segment===b.segment&&a.runStart===b.runStart&&
+    Number.isFinite(a.metres)&&Number.isFinite(b.metres)?Math.abs(a.metres-b.metres):null;
+}
+// Links survive a change to a clock rule or removal of a track. Always
+// show current evidence in the inspector, including for manual links.
+export function evidence(detail,overview){
+  const a=detail.corrected,b=overview.corrected;
+  return {
+    seconds:a&&b&&(a.offset==null)===(b.offset==null)?Math.abs(differenceSeconds(a,b)):null,
+    distanceM:distanceM(detail.gps,overview.gps),
+    routeM:alongTrack(detail.gps,overview.gps)
+  };
+}
 function score(detail,overview,config){
   const gap=Math.abs(detail.ms-overview.ms)/1000;
   if(gap>config.interval||detail.domain!==overview.domain)return null;
   const a=detail.gps,b=overview.gps,d=distanceM(a,b);
-  const route=a?.trackId&&a.trackId===b?.trackId&&a.segment===b.segment&&a.runStart===b.runStart?
-    Math.abs(a.metres-b.metres):null;
+  const route=alongTrack(a,b);
   if(d!=null&&d>config.distance||route!=null&&route>config.distance*1.6)return null;
   const steps=Math.abs(detail.order-overview.order);
   const ratio=overview.focal&&detail.focal?detail.focal/overview.focal:null;

@@ -68,7 +68,12 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     done:0,progress:0,cancelled:false,errors:[]};
   app.imports.set(id,job);app.showJobs();
   const pool=new WorkerPool(Math.min(parallelism,2),'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
-  job.cancel=()=>{job.cancelled=true;pool.close();drafts.close();};
+  // A worker can be closing an OPFS writable. Let that write settle
+  // before removal, otherwise a late cache file can outlive its photo.
+  job.cancel=()=>{
+    job.cancelled=true;job.note='Завершаем запись и очистку…';
+    pool.cancelTasks();drafts.close();app.showJobs();
+  };
   let added=[],accepted=0,pendingCards,ready=false;
   try{
     const noCache=!folder&&!resume&&await capacity(images);
@@ -146,8 +151,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           if(job.cancelled)throw cancelled();
           const write=folder||resume?Promise.resolve():app.db.store(p.id,file);
           const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,
-            embeddedSize:p.draft?.embedded?p.thumb?.size:0},{priority:5,oninfo:info=>{
-            if(!app.byId(p.id))return;
+            embeddedSize:p.draft?.embedded?p.thumb?.size:0},{key:p.id,priority:5,oninfo:info=>{
+            if(job.cancelled||!app.byId(p.id))return;
             if(info.cover){p.thumb=info.cover;app.board.update(p);}
             if(info.phase==='rows'&&p.pending)app.board.progress(p.id,info.rows,info.height);
           }});
@@ -177,8 +182,14 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           if(!p.pending)continue;
           app.index.delete(p.id);app.board.remove(p.id,false);
           if(!resume&&!folder&&!retry&&journal){
-            await app.db.removePhotoFiles([p.id]).catch(()=>{});
-            await app.db.write({},{ingest:[p.id]}).catch(()=>{});
+            try{
+              await app.db.removeRecords([p.id],{},{ingest:[p.id]});
+              await app.db.finishRemoval([p.id]);
+            }catch(e){
+              // The original ingest record remains until a durable cleanup
+              // can be committed. Surface the storage error to the user.
+              job.errors.push(item.name+' · '+explain(e));
+            }
           }
           if(error.name==='QuotaExceededError')job.cancel();
         }finally{

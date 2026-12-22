@@ -17,7 +17,7 @@ const inRange=(s,min,max)=>{
   const n=Number(s);
   return Number.isFinite(n)&&n>=min&&n<=max?n:null;
 };
-const children=(e,n)=>Array.from(e.children).filter(c=>c.localName===n);
+const children=(e,n)=>Array.from(e.children).filter(c=>c.localName===n&&c.namespaceURI===e.namespaceURI);
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 
 const extensions=new Set(['speed','course','bearing','heading','accuracy','horizontalaccuracy','hacc','gpsaccuracy',
@@ -86,8 +86,20 @@ export function buildTrackIndex(tracks,settings={}){
     for(let j=0;j<track.segments.length;j++){
       const seg=track.segments[j];
       let part,previous;
-      for(const p of seg){
+      for(let i=0;i<seg.length;i++){
+        const p=seg[i],next=seg[i+1];
         const seconds=previous?(p.ms-previous.ms)/1000:null,distance=previous?distanceM(previous,p):null;
+        // An isolated excursion with two impossible speeds and two close
+        // neighbours is unreliable even at the exact timestamp of the fix.
+        // Break the run so we do not interpolate over a rejected point.
+        if(previous&&next&&seconds>0&&seconds<=maxGap&&distance>maxSpeed*seconds){
+          const after=(next.ms-p.ms)/1000;
+          if(after>0&&after<=maxGap&&distanceM(p,next)>maxSpeed*after&&
+             distanceM(previous,next)<=maxSpeed*(after+seconds)){
+            previous=null;
+            continue;
+          }
+        }
         if(!previous||seconds<=0||seconds>maxGap||distance/seconds>maxSpeed){
           part={id:track.id,segment:j,start:p.ms,end:p.ms,points:[],metres:[]};runs.push(part);
         }

@@ -1,7 +1,7 @@
 import {$,button,escape,icon,modal,notify,plural,run,disposableURLs} from './common.js';
 import {indexing} from '../core/pool.js';
 import {cameraId,cameraLabel,capture,clockLabel,sortPhotos} from '../metadata/time.js';
-import {activeGroups,groupDefaults,suggestGroups} from '../metadata/groups.js';
+import {activeGroups,evidence,groupDefaults,suggestGroups} from '../metadata/groups.js';
 import {option} from './shot.js';
 
 const labels={confirmed:'Подтверждено',suggested:'Предложение',excluded:'Исключено',reference:'Общий план',open:'Без связи'};
@@ -59,9 +59,13 @@ export function groupDialog(survey){
     if(isRef)hint='Это общий план. Для его замены выберите связанную деталь в списке слева.';
     else if(ref&&link?.referencePhotoId===ref.id){
       hint=labels[link.status]+' · '+(link.method==='manual'?'ручной выбор':'соседние кадры');
-      if(link.seconds!=null)hint+=' · '+human(link.seconds)+' с';
-      if(link.distanceM!=null)hint+=' · ≈ '+human(link.distanceM)+' м';
-      if(link.routeM!=null)hint+=' · по треку ≈ '+human(link.routeM)+' м';
+      const now=evidence(survey.position(focus),survey.position(ref));
+      if(now.seconds!=null)hint+=' · '+human(now.seconds)+' с';
+      if(now.distanceM!=null)hint+=' · ≈ '+human(now.distanceM)+' м';
+      if(now.routeM!=null)hint+=' · по треку ≈ '+human(now.routeM)+' м';
+      const rules=survey.config.group||config;
+      if(link.status==='suggested'&&(now.seconds==null||now.seconds>rules.interval||
+         now.distanceM>rules.distance||now.routeM>rules.distance*1.6))hint+='. Условия изменились. Повторите поиск.';
     }else if(!ref)hint='Подходящих общих планов нет. Можно изменить условия поиска или вернуть исключённый кадр.';
     note.textContent=hint;
   }

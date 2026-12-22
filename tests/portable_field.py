@@ -1,0 +1,79 @@
+"""Run a single offline page. Use --document for Chromium policies that forbid file://."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import argparse
+import os
+import shutil
+from playwright.sync_api import sync_playwright
+from field_workflow import attach, fixtures, ready
+from metadata_export import check
+
+
+def launch(ctx, html, document=False):
+    page=ctx.new_page()
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    url='http://127.0.0.1:48237/AirFrames.html' if document else html.as_uri()
+    if document:
+        page.route(url,lambda route:route.fulfill(status=200,content_type='text/html; charset=utf-8',path=html))
+    page.on('request',lambda r:errors.append(r.url[:85]) if r.url!=url and r.url.startswith(('http:','https:')) else None)
+    page.set_default_timeout(60000)
+    page.goto(url,wait_until='domcontentloaded')
+    assert page.evaluate('!navigator.onLine')
+    attach(page)
+    return page
+
+
+def migration(browser, html, previous, root, folder, document):
+    ctx=browser.new_context(offline=True,locale='ru-RU')
+    test=folder/'AirFrames.html'
+    shutil.copyfile(previous,test)
+    page=launch(ctx,test,document)
+    page.evaluate("af.createProject('Проверка HTML')")
+    page.locator('#files').set_input_files(root/'W-001.jpg')
+    ready(page,"af.photos.length===1&&!af.imports.size")
+    old=page.evaluate("""async()=>{
+        af.mark('rating',4,af.photos);await af.saves.flush();
+        return {id:af.photos[0].id,pid:af.project.id,version:af.db.db.version};
+    }""")
+    page.close()
+    shutil.copyfile(html,test)
+    page=launch(ctx,test,document)
+    page.evaluate("id=>af.openProject(af.projects.find(p=>p.id===id))",old['pid'])
+    ready(page,"af.photos.length===1&&!af.imports.size")
+    now=page.evaluate("""async()=>{
+        const p=af.photos[0],file=await af.db.original(p.id);
+        return {id:p.id,pid:af.project.id,version:af.db.db.version,rating:p.rating,thumb:p.thumb?.size,
+            original:file.size,model:p.meta.model,gps:p.meta.gps?.latitude};
+    }""")
+    assert old['version']<now['version']==3 and old['id']==now['id'] and old['pid']==now['pid']
+    assert now['rating']==4 and now['thumb'] and now['original']==(root/'W-001.jpg').stat().st_size,now
+    assert now['model']=='RICOH GR IV Monochrome' and now['gps']==50.25,now
+    page.evaluate("async()=>{af.historyStep();await af.saves.flush()}")
+    assert page.evaluate("af.photos[0].rating")==0
+    ctx.close()
+    print('PASS previous standalone catalog, original, preview, rating, newly read GPS and undo')
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('html',type=Path)
+    parser.add_argument('out',type=Path)
+    parser.add_argument('--previous',type=Path)
+    parser.add_argument('--document',action='store_true')
+    opts=parser.parse_args()
+    errors=[]
+    samples=fixtures(opts.out/'fixtures')
+    with sync_playwright() as pw, TemporaryDirectory(prefix='airframes-portable-') as folder:
+        browser=pw.chromium.launch(headless=True,executable_path=os.getenv('CHROMIUM'),
+            args=['--enable-unsafe-swiftshader','--disable-background-networking','--disable-dev-shm-usage'])
+        try:
+            if opts.previous:
+                migration(browser,opts.html,opts.previous,samples,Path(folder),opts.document)
+            ctx=browser.new_context(offline=True,locale='ru-RU',accept_downloads=True,viewport={'width':1366,'height':768})
+            page=launch(ctx,opts.html.resolve(),opts.document)
+            check(page,samples,opts.out)
+            ctx.close()
+        finally:
+            browser.close()
+    assert not errors,errors
+    print('PASS offline', 'single document' if opts.document else 'file://', 'no network requests')

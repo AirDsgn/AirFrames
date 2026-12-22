@@ -78,9 +78,9 @@ for ui,obj,node in [('detail','ro','viewport'),('denoise','resize','loupe')]:
 
 s=source('core/storage.js')
 s=splice(s,'// Catalog descriptors','const request=',"""// The HTML edition keeps its own local catalog. Binary contents are indexed independently.
-const stores=['projects','photos','history','presets','models','preferences','cleanup','routes','ingest','folders','files'];
+const stores=['projects','photos','photoData','history','presets','models','preferences','cleanup','routes','ingest','folders','files'];
 """)
-s=change(s,"indexedDB.open('airframes-local',3)","indexedDB.open('airframes-html',2)")
+s=change(s,"indexedDB.open('airframes-local',4)","indexedDB.open('airframes-html',3)")
 s=splice(s,"    this.root=await navigator.storage.getDirectory();","    const queued=","")
 s=splice(s,"  async store(id,blob,dir=this.originals)","  commitCover(",(D/'catalog.methods.js').read_text())
 s=change(s,'await (await this.models.getFileHandle(id)).getFile()', "await this.binary('models',id)")
@@ -105,7 +105,7 @@ s=change(s,'      slot.task=null;',"""      if(data.name==='NoWorkerGL'&&!slot.l
         return;
       }
       slot.task=null;""")
-s=splice(s,"    const stop=key&&","    return new Promise((resolve,reject)=>{","    const stop=!!(key&&(neural||kind==='presets'));\n")
+s=splice(s,"    const stop=key&&","    return new Promise((resolve,reject)=>{","    const stop=!!(key&&(neural||kind==='presets'||kind==='index'));\n")
 s=splice(s,'    for(const {task} of this.workers)if(task?.stop', '    this.queue=this.queue.filter', """    for(const {task,worker} of this.workers)if(task?.stop&&task.key===key&&(!reuse||reuse!==task.reuse))
       worker.postMessage({kind:'supersede',seq:task.seq});
 """)
@@ -288,7 +288,7 @@ page=splice(page,'  <link rel="preload" as="font" type="font/woff2" crossorigin 
 main='\n'+main+'\n'
 script_hash="' '".join('sha256-'+b64(hashlib.sha256(src).digest()) for src in (main.encode(),worker))
 policy="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src '"+script_hash+"' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'"
-page=change(page,'<meta charset="utf-8">','<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="'+policy+'">\n  <meta name="application-name" content="AirFrames">\n  <meta name="version" content="1.1.3 HTML">\n  <!-- AirFrames offline. Third-party notices and LibRaw sources are included in Settings. -->')
+page=change(page,'<meta charset="utf-8">','<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="'+policy+'">\n  <meta name="application-name" content="AirFrames">\n  <meta name="version" content="1.2.0 HTML">\n  <!-- AirFrames offline. Third-party notices and LibRaw sources are included in Settings. -->')
 page=change(page,'<script type="module" src="./src/main.js"></script>',
             '<noscript>Разрешите JavaScript и откройте AirFrames.html в Chrome или Edge.</noscript>\n'+'\n'.join(parts)+'\n<script>'+main+'</script>')
 assert not any(term in page for term in ('src="./','href="./','sourceMappingURL='))

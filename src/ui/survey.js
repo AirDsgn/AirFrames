@@ -54,7 +54,8 @@ export class Survey {
   apply(patch){
     const app=this.app;
     app.project.survey={...this.config,...patch};
-    this.invalidate(!!patch.track);
+    // Restoring the implicit, enabled defaults on undo writes null.
+    this.invalidate(Object.hasOwn(patch,'track'));
     app.board.tools();
     if(app.page==='detail')app.detail.film();
     app.saveProject();app.headerState();

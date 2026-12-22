@@ -90,6 +90,38 @@ def cancel(p,root):
     assert 3<=n<241 and info==[n,n,False,0,0,n,[]],info
     reload(p)
     assert p.evaluate('af.photos.length')==n
+    # Repeat cancellation at different points around the first cache write.
+    picker(p,[root/'W-001.jpg'])
+    attempts=p.evaluate("""async()=>{
+        const rows=[];
+        for(const delay of [0,3,16,40]){
+            let stopping=false;
+            const deadline=performance.now()+20000;
+            const added=af.addFiles(Array(24).fill(cardFiles.files[0]));
+            while(!stopping){
+                if(performance.now()>deadline)throw Error('Import never reached a cancellable state');
+                const job=[...af.imports.values()][0];
+                if(job&&af.photos.some(x=>x.processing)){
+                    await new Promise(r=>setTimeout(r,delay));
+                    job.cancel();stopping=true;
+                }else await new Promise(r=>requestAnimationFrame(r));
+            }
+            await added;
+            const ids=new Set(af.photos.map(p=>p.id)),orphans=[];
+            if(af.db.originals){
+                for(const folder of [af.db.originals,af.db.proxies])
+                    for await(const key of folder.keys())if(!ids.has(key))orphans.push(key);
+            }else{
+                for(const file of await af.db.all('files')){
+                    if(/^(originals|linear)\\//.test(file.id)&&!ids.has(file.id.split('/')[1]))orphans.push(file.id);
+                }
+            }
+            rows.push([orphans,(await af.db.all('ingest')).length,(await af.db.all('cleanup')).length,
+                (await af.db.list(af.project.id)).length===ids.size]);
+        }
+        return rows;
+    }""")
+    assert attempts==[[[],0,0,True]]*4,attempts
     for reconstruction in (False,True):
         p.evaluate("""async flag=>{
             const root=await navigator.storage.getDirectory();

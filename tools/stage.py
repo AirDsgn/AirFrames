@@ -8,7 +8,7 @@ import tempfile
 from prepare import ROOT, DEFAULT, generate
 
 APP = "AirFrames"
-VERSION = "1.1.3"
+VERSION = "1.2.0"
 LOGO = ROOT / "assets/mark.svg"
 
 def run(args, cwd=DEFAULT, **env):

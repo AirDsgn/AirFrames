@@ -26,9 +26,9 @@ with browser(init=legacy) as (p,errors):
     result={'before':p.evaluate('window.legacy')}
     result['env']=ready(p)
     result['after']=p.evaluate("""async()=>({version:af.db.db.version,project:af.projects[0],stores:[...af.db.db.objectStoreNames]})""")
-    assert result['before']['version']==1 and result['after']['version']==3
+    assert result['before']['version']==1 and result['after']['version']==4
     assert result['after']['project']==result['before']['project']
-    assert {'cleanup','folders','routes','ingest'}<=set(result['after']['stores'])
+    assert {'cleanup','folders','routes','ingest','photoData'}<=set(result['after']['stores'])
     assert p.evaluate("af.db.db.transaction('photos').objectStore('photos').indexNames.contains('projectPage')")
     assert p.evaluate("""async()=>{
         const valid=Array.from({length:301},(_,i)=>({id:'temp'+i,project:'test'}));
@@ -36,7 +36,7 @@ with browser(init=legacy) as (p,errors):
             await af.db.write({photos:[...valid,{id:'bad',project:'test',invalid:()=>1}]});
             return false;
         }catch(e){
-            return e.name==='DataCloneError'&&!(await af.db.list('test')).length;
+            return e.name==='DataCloneError'&&!(await af.db.list('test')).length&&!(await af.db.all('photoData')).length;
         }
     }"""),'A late structured-clone error must roll back all previous batches'
     action(p,'open-project')
@@ -94,7 +94,8 @@ with browser(init=legacy) as (p,errors):
     result['end']=p.evaluate("""async()=>{
         const n=async dir=>{let count=0;for await(const k of dir.keys())count++;return count};
         return {projects:(await af.db.all('projects')).length,cards:document.querySelectorAll('.project-card').length,
-          photos:(await af.db.all('photos')).length,queued:(await af.db.all('cleanup')).length,
+          photos:(await af.db.all('photos')).length,descriptors:(await af.db.all('photoData')).length,
+          queued:(await af.db.all('cleanup')).length,
           copies:await n(af.db.originals),linear:await n(af.db.proxies)};
     }""")
     assert not any(result['end'].values()),result['end']

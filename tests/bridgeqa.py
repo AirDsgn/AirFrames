@@ -6,7 +6,7 @@ APP="AirFrames"
 ARCH={'x86_64':'amd64','aarch64':'arm64'}.get(platform.machine().lower(),platform.machine().lower())
 
 @contextlib.contextmanager
-def editor(native=False):
+def editor(native=False, *, profile=None):
     target=platform.system().lower()
     exe=ROOT/'dist'/(('desktop-' if native else '')+target+'-'+ARCH)/(APP+('.exe' if target=='windows' else ''))
     if target=='darwin' and not native:exe=ROOT/'dist/macos'/(APP+'.app')/'Contents/MacOS'/APP
@@ -17,10 +17,15 @@ def editor(native=False):
         url=proc.stdout.readline().strip()
         assert url.startswith('http://localhost:') and url.endswith('/'),url
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(headless=True,executable_path=os.getenv('CHROMIUM'),
+            launch=dict(headless=True,executable_path=os.getenv('CHROMIUM'),
                 args=['--enable-unsafe-swiftshader','--disable-background-networking','--disable-dev-shm-usage'])
+            options=dict(viewport={'width':1366,'height':768},accept_downloads=True,locale='ru-RU')
+            # Incognito storage is memory-backed in Chromium. A large database
+            # plus OPFS writes must be measured against a fresh on-disk profile.
+            browser=(pw.chromium.launch(**launch) if profile is None else
+                pw.chromium.launch_persistent_context(user_data_dir=profile,**launch,**options))
             try:
-                ctx=browser.new_context(viewport={'width':1366,'height':768},accept_downloads=True,locale='ru-RU')
+                ctx=browser.new_context(**options) if profile is None else browser
                 if native:
                     js=(ROOT/'desktop/bridge.js').read_text(encoding='utf-8')
                     for key,v in [('ORIGIN',url[:-1]),('KEY',session),('APP',APP),('CHECK',True)]:js=js.replace('__'+key+'__',json.dumps(v))
@@ -29,7 +34,12 @@ def editor(native=False):
                 errors=[]
                 p.on('pageerror',lambda e:errors.append(str(e)))
                 p.set_default_timeout(60000)
-                p.goto(url,wait_until='domcontentloaded')
+                if native:
+                    with p.expect_response(url+'__desktop/ready',timeout=30000) as started:
+                        p.goto(url,wait_until='domcontentloaded')
+                    assert started.value.status == 204
+                else:
+                    p.goto(url,wait_until='domcontentloaded')
                 if APP=='AirFrames':p.locator('#app[data-ready="true"]').wait_for(state='attached')
                 else:p.wait_for_function("typeof booting!=='undefined'&&!booting&&libraryReady")
                 assert p.evaluate("!!window.airDesktop") is native

@@ -3,12 +3,14 @@ import argparse
 from pathlib import Path
 import json
 import time
+from tempfile import TemporaryDirectory
 from bridgeqa import editor
 from field_workflow import load,fixtures,attach,ready
 
 def exercise(p,root,out,count,operations=False):
     load(p,root)
     p.evaluate("""async()=>{await af.saves.flush();await af.goHome()}""")
+    print('Storage at start',p.evaluate('navigator.storage.estimate()'),flush=True)
     report=p.evaluate("""async count=>{
       const project=af.projects[0];
       const examples=(await af.db.list(project.id)).sort((a,b)=>a.order-b.order);
@@ -21,14 +23,15 @@ def exercise(p,root,out,count,operations=False):
             x:(i%100)*403,y:Math.floor(i/100)*340});
           i++;
         }
-        await af.db.write({photos:batch});
+        try{await af.db.write({photos:batch})}
+        catch(e){throw Error(e.name+' at '+i+' descriptors. '+JSON.stringify(await navigator.storage.estimate()))}
       }
       const original=examples[0];
       original.x=0;original.y=0;
       await af.db.write({photos:[original],projects:[{...project,count}]});
       const saved=performance.now();
       await af.openProject({...project,count});
-      return {count,storeMs:saved-start,firstOpenMs:performance.now()-saved};
+      return {count,storeMs:saved-start,firstOpenMs:performance.now()-saved,storage:await navigator.storage.estimate()};
     }""",count)
     ready(p,'!!af.board.window.painted||!!af.board.nodes.size',60)
     pid=p.evaluate('af.project.id')
@@ -76,6 +79,7 @@ def exercise(p,root,out,count,operations=False):
     report['heapMiB']=round(cdp.send('Runtime.getHeapUsage')['usedSize']/1048576,1)
     report['dom']=cdp.send('Memory.getDOMCounters')
     if operations:
+        print('Opened',report,flush=True)
         # These synthetic rows deliberately have no corresponding original
         # files on disk. A successful package must never open/decode them.
         report['package']=p.evaluate("""async()=>{
@@ -94,8 +98,15 @@ def exercise(p,root,out,count,operations=False):
         }""")
         assert report['package']['names']==['cameras.json','groups.json','metadata.json']
         assert report['package']['unique']==count and report['package']['bytes']>count*1000
+        print('JSON export',report['package'],flush=True)
         report['batch']=p.evaluate("""async()=>{
             const start=performance.now(),all=af.photos;
+            const put=IDBObjectStore.prototype.put;
+            let thumbnailWrites=0;
+            IDBObjectStore.prototype.put=function(...args){
+                if(this.name==='photos')thumbnailWrites++;
+                return put.apply(this,args);
+            };
             af.mark('rating',4,all);
             const queued=performance.now();
             await af.saves.flush();
@@ -105,8 +116,13 @@ def exercise(p,root,out,count,operations=False):
             }
             af.historyStep();await af.saves.flush();
             if(all.some(p=>p.rating!==0))throw Error('Undo lost an item');
-            return {prepareMs:queued-start,commitMs:committed-queued,undoMs:performance.now()-committed};
+            IDBObjectStore.prototype.put=put;
+            const end=performance.now();
+            const rows=await af.db.list(af.project.id);
+            if(rows.length!==all.length||rows.some(p=>!p.thumb?.size||p.rating!==0))throw Error('Reopen after undo');
+            return {prepareMs:queued-start,commitMs:committed-queued,undoMs:end-committed,thumbnailWrites};
         }""")
+        assert report['batch']['thumbnailWrites']==0, report['batch']
         cdp.send('HeapProfiler.collectGarbage')
         report['heapAfterBatchMiB']=round(cdp.send('Runtime.getHeapUsage')['usedSize']/1048576,1)
     assert not p.evaluate('af.errorLog')
@@ -120,7 +136,7 @@ if __name__=='__main__':
     parser.add_argument('--operations',action='store_true',help='Also stream a JSON-only folder, apply and undo a batch rating')
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
-    with editor() as p:
+    with TemporaryDirectory(prefix='airframes-scale-') as profile, editor(profile=profile) as p:
         p.on('pageerror',lambda e:print('Page error',str(e)[:260],flush=True))
         try:exercise(p,fixtures(args.output/'fixtures'),args.output,args.count,args.operations)
         except Exception:

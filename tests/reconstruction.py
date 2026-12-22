@@ -53,6 +53,7 @@ def package(p,root,out):
     if p.locator('#disk3D').count():p.uncheck('#disk3D')
     p.wait_for_timeout(200)
     p.screenshot(path=out/'technical.png')
+    p.locator('#dialog').screenshot(path=out/'dialog-technical.png',animations='disabled')
     with p.expect_download() as start:p.click('#begin3D')
     start.value.save_as(out/'series.zip')
     with ZipFile(out/'series.zip') as z:
