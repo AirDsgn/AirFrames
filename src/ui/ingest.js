@@ -1,8 +1,8 @@
 import {defaults} from '../core/settings.js';
 import {cleanPhoto} from '../core/storage.js';
-import {WorkerPool,parallelism} from '../core/pool.js';
+import {WorkerPool,batchParallelism} from '../core/pool.js';
 import {referencedFile} from '../core/references.js';
-import {button,bytes,escape,explain,modal,notify,plural} from './common.js';
+import {button,bytes,escape,explain,modal,notify,plural,duration} from './common.js';
 
 const label=id=>'airframes-ingest/'+id;
 const cancelled=()=>new DOMException('Остановлено','AbortError');
@@ -65,9 +65,23 @@ async function runImport(app,images,folderName,{folder,resume=false}){
   const project=app.project;
   const id=crypto.randomUUID();
   const job={id,title:resume?'Восстановление':folder?'Подключение':'Импорт',total:images.length,
-    done:0,progress:0,cancelled:false,errors:[]};
+    done:0,progress:0,cancelled:false,errors:[],note:'Подготовка файлов'};
+  const started=performance.now();
+  const seconds=()=>Math.max(.001,(performance.now()-started)/1000);
+  const speed=n=>n.toFixed(2).replace('.',',')+' фото/с';
+  let warning='';
+  function updateTime(){
+    if(!job.cancelled){
+      const t=seconds(),fps=job.done/t;
+      job.note=(job.done?speed(fps)+' · осталось '+duration((job.total-job.done)/fps):
+        'Чтение файлов · '+duration(t))+warning;
+    }
+    app.showJobs();
+  }
   app.imports.set(id,job);app.showJobs();
-  const pool=new WorkerPool(Math.min(parallelism,2),'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
+  const timer=setInterval(updateTime,1000);
+  const count=batchParallelism(images,file=>/\.dng$/i.test(file.name)&&file.size<=52*1024**2);
+  const pool=new WorkerPool(count,'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
   // A worker can be closing an OPFS writable. Let that write settle
   // before removal, otherwise a late cache file can outlive its photo.
   job.cancel=()=>{
@@ -78,7 +92,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
   try{
     const noCache=!folder&&!resume&&await capacity(images);
     if(job.cancelled)return;
-    if(noCache)job.note='Мало места · без кеша линейных превью';
+    if(noCache)warning=' · Мало места, без кеша линейных превью';
     if(!resume){
       if(app.page==='detail')app.exitDetail();
       app.board.clearFilter();
@@ -126,7 +140,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
         const p=added[i],file=images[i];
         if(!p.pending||p.thumb||!app.byId(p.id)||/\.(tiff?|png)$/i.test(file.name))continue;
         if(added.length>180&&!app.board.visible.has(p.id))continue;
-        if(i<parallelism&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
+        if(i<pool.count&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
         const draft=await drafts.run('contact',{file}).catch(()=>null);
         if(!draft?.cover||job.cancelled||!p.pending||p.thumb||!app.byId(p.id))continue;
         p.thumb=draft.cover;
@@ -135,7 +149,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       }
     }
     pendingCards=previews();
-    if(added.length>parallelism)await frame();
+    if(added.length>pool.count)await frame();
     async function process(){
       while(cursor<added.length&&!job.cancelled){
         const i=queue[cursor++],p=added[i],item=images[i];
@@ -195,7 +209,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           if(error.name==='QuotaExceededError')job.cancel();
         }finally{
           job.done++;job.progress=job.done/job.total;
-          app.showJobs();
+          updateTime();
           if(performance.now()-last>320){
             app.survey.invalidate();
             app.headerState();app.saveProject();
@@ -206,6 +220,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     }
     await Promise.all(Array.from({length:Math.min(pool.count,added.length)},process));
   }finally{
+    clearInterval(timer);
     drafts.close();pool.close();
     await pendingCards;
     // Cancellation should be O(number of remaining descriptors), not a
@@ -232,6 +247,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       await app.saves.flush();
     }
   }
+  const time=seconds();
+  app.lastImport={count:accepted,time,fps:accepted/time,cancelled:job.cancelled};
   if(job.errors.length){
     for(const error of job.errors.slice(0,100))app.errorLog.push(error);
     modal({title:'Не удалось импортировать · '+job.errors.length,body:'<div class="modal-copy column">'+
@@ -239,6 +256,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       (job.errors.length>100?'<small>Показаны первые 100 ошибок</small>':'')+'</div>',
       footer:button('close-dialog','','Закрыть','secondary')});
   }else notify((job.cancelled?'Импорт остановлен. Добавлено':resume?'Восстановлено':folder?'Подключено':'Добавлено')+
-    ' · '+plural(accepted),'success',resume?5600:2400);
+    ' · '+plural(accepted)+(accepted>1?' за '+duration(time)+' · '+speed(accepted/time):''),
+    'success',resume||accepted>1?5600:2400);
   return !job.cancelled&&!job.errors.length&&accepted===added.length;
 }

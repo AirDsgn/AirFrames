@@ -14,6 +14,8 @@ measure="""()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFr
      const overlap=(a,b)=>[Math.min(a.right,b.right)-Math.max(a.left,b.left),Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)];
      const separated=(a,b,gap,name)=>{const d=overlap(a,b);if(Math.max(-d[0],-d[1])<gap)bad.push([name,...d]);};
      separated(zoom,dock,8,'dock');
+     const auto=document.querySelector('#inspector [data-action=auto-light]');
+     if(auto?.clientWidth && auto.scrollWidth>auto.clientWidth+2)bad.push(['auto-light',auto.scrollWidth,auto.clientWidth]);
      for(const el of document.querySelectorAll('#boardTools .filterbar,#boardTools .batch-apply'))if(el.clientWidth){
         separated(zoom,el.getBoundingClientRect(),6,el.className);}
      for(const b of document.querySelectorAll('#dock button,#boardZoom button,#boardTools button')){
@@ -52,7 +54,7 @@ def measure_views(name,views):
         if m['bad']:
             print(key,m['bad'],flush=True)
             count+=1
-        if name=='multiple' and ((w,h) in [(320,668),(375,668),(481,668),(701,800),(941,800),(1190,800),(1241,800),(1536,800)] or (m['bad'] and count<=2)):
+        if name=='multiple' and ((w,h) in [(320,668),(375,668),(481,668),(500,393),(701,800),(941,800),(1190,800),(1241,800),(1536,800)] or (m['bad'] and count<=2)):
             p.screenshot(path=root/(key+'.png'),animations='disabled',scale='css')
     print(name,len(views),'cases,',count,'problems',flush=True)
 with browser(size=(1440,900)) as (p,errors):
@@ -64,7 +66,8 @@ with browser(size=(1440,900)) as (p,errors):
     p.wait_for_selector('#dialog[open]')
     p.locator('#dialog .primary').last.click()
     p.keyboard.press('Control+a')
-    p.wait_for_function("()=>af.selection.size===2 && document.querySelector('#boardTools .batch-apply:enabled')")
+    p.wait_for_function("""()=>af.selection.size===2 && document.querySelector('#boardTools [data-action=batch-light]:enabled')
+        && document.querySelector('#boardTools [data-action=paste]:enabled')""")
     p.wait_for_selector('#toast',state='hidden')
     measure_views('multiple',views)
     action(p,'hide-inspector')

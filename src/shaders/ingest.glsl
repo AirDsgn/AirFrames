@@ -44,6 +44,9 @@ vec3 readOne(ivec2 q) {
 #else
     vec3 c = texelFetch(src,clamp(q,ivec2(0),textureSize(src,0)-1),0).rgb;
 #endif
+#ifdef MONO_INPUT
+    c=c.rrr;
+#endif
 #if defined(DIRECT_CAMERA)
     return (camera*c)*gain;
 #elif defined(DIRECT_SRGB8)
@@ -63,22 +66,7 @@ vec3 readOne(ivec2 q) {
 }
 #include <area>
 uniform bool coverage;
-vec3 get(vec2 p) {
-#ifdef LAYERS
-    vec2 size=vec2(sourceSize);
-#elif defined(INTEGER_INPUT)
-    vec2 size=vec2(textureSize(sensor,0));
-#else
-    vec2 size=vec2(textureSize(src,0));
-#endif
-    vec2 q=(uvMap*vec3(p,1.)).xy*size;
-    if(aligned) return readOne(ivec2(floor(q)));
-    q-=.5;
-    ivec2 j=ivec2(floor(q));
-    vec2 f=fract(q);
-    return mix(mix(readOne(j),readOne(j+ivec2(1,0)),f.x),
-               mix(readOne(j+ivec2(0,1)),readOne(j+1),f.x),f.y);
-}
+#include <sample>
 void main() {
     if(coverage){frag=vec4(integralRGB(),1.);return;}
     vec3 c=vec3(0.);

@@ -66,6 +66,15 @@ export function defaults(meta={}) {
   for(const k of curveKeys) s[k]=identityCurve();
   return Object.assign(s,{ConvertToGrayscale:false,PostCropVignetteStyle:1,neutral:null,crop:defaultCrop(),neural:defaultNeural(meta.raw)});
 }
+// Fail closed when a new control is added. A custom curve, sharpening,
+// denoising or any other non-default adjustment keeps the general renderer.
+const allowed=new Set([...sections.tone,'crop','neural']);
+export function lightOnly(s,meta){
+  const base=defaults(meta);
+  return Object.keys(s).every(k=>allowed.has(k)||s[k]===base[k]||
+    (Array.isArray(base[k])&&JSON.stringify(base[k])===JSON.stringify(s[k])));
+}
+
 export function numberInRange(value,key) {
   const {lo,hi,step,initial}=ranges[key];
   return Number.isFinite(+value)?+clamp(Math.round(+value/step)*step,lo,hi).toFixed(3):initial;

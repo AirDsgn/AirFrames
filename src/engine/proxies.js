@@ -6,10 +6,9 @@ async function directory(){
   folder??=await (await navigator.storage.getDirectory()).getDirectoryHandle('linear',{create:true});
   return folder;
 }
-export async function writeProxy(id,gpu,texture){
+export async function writeProxy(id,gpu,texture,pixels=gpu.read(texture)){
   if(!id)return null;
   const {w,h}=texture;
-  const pixels=gpu.read(texture);
   let dir,writer;
   try{
     dir=await directory();
@@ -26,7 +25,7 @@ export async function writeProxy(id,gpu,texture){
     throw error;
   }
 }
-export async function readProxy(data,gpu){
+export async function readProxyPixels(data){
   const spec=data.meta?.proxy;
   if(!spec||spec.version!==1||spec.format!=='rgba32f')return null;
   const {w,h}=spec;
@@ -37,6 +36,10 @@ export async function readProxy(data,gpu){
   }catch(e){if(e.name==='NotFoundError')return null;throw e;}
   if(file.size!==w*h*16)return null;
   const pixels=new Float32Array(await file.arrayBuffer());
-  return gpu.upload({pixels,w,h,orientation:1,meta:data.meta});
+  return {pixels,w,h,orientation:1,meta:data.meta};
+}
+export async function readProxy(data,gpu){
+  const frame=await readProxyPixels(data);
+  return frame?gpu.upload(frame):null;
 }
 

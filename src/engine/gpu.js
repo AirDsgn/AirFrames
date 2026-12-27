@@ -1,6 +1,6 @@
 import {I} from './math.js';
 
-const shaderNames=['triangle','common','ingest','raster','tone','pyramid','local','tensor','coherence','guided','denoise','network','color','basic','sharpen','finish','halve','lanczos','viewport','output','saliency','window'];
+const shaderNames=['triangle','common','ingest','raster','tone','pyramid','local','tensor','coherence','guided','denoise','network','color','basic','sharpen','finish','halve','lanczos','viewport','output','saliency','window','light'];
 // The texture format and the transfer function are constant over a draw.
 // Specialize the common paths so unused ICC lookups and nonlinear branches
 // are eliminated by the shader compiler, even on software GL drivers.
@@ -9,12 +9,18 @@ const variants={
   layers:['LAYERS'],
   layers16:['LAYERS','INTEGER_INPUT'],
   camera16:['INTEGER_INPUT','DIRECT_CAMERA'],
+  mono16:['INTEGER_INPUT','DIRECT_CAMERA','MONO_INPUT'],
+  monoLayers:['LAYERS','INTEGER_INPUT','DIRECT_CAMERA','MONO_INPUT'],
   rasterUV:['DIRECT_SRGB8'],
-  linearUV:['DIRECT_LINEAR']
+  linearUV:['DIRECT_LINEAR'],
+  lightFractional:['INTEGER_INPUT','FRACTIONAL'],
+  lightTable:['LIGHT_TABLE'],
+  lightMono:['LIGHT_MONO'],
+  lanczosMono:['MONO_INPUT']
 };
 let sources;
 async function shaderFiles(){
-  return Object.fromEntries(await Promise.all([...shaderNames,'area'].map(async key=>{
+  return Object.fromEntries(await Promise.all([...shaderNames,'area','sample'].map(async key=>{
     const res=await fetch(new URL('../shaders/'+key+'.glsl',import.meta.url));
     if(!res.ok) throw new Error('GLSL · '+key+' · '+res.status);
     return [key,await res.text()];
@@ -60,7 +66,8 @@ export class GPU {
       const defines=variants[name]||[];
       const header='#version 300 es\n'+(this.linear?'':'#define MANUAL_LINEAR\n')+
         defines.map(k=>'#define '+k+'\n').join('');
-      const source=files[defines.length?'ingest':name].replace(/#include <(area|tone|color)>/g,(_,key)=>files[key]);
+      const file=name.startsWith('light')?'light':name==='lanczosMono'?'lanczos':defines.length?'ingest':name;
+      const source=files[file].replace(/#include <(area|tone|color|sample)>/g,(_,key)=>files[key]);
       const fragment=this.compile(gl.FRAGMENT_SHADER,header+files.common+'\n#line 1\n'+source,name);
       const program=gl.createProgram();
       gl.attachShader(program,vertex);
@@ -117,7 +124,9 @@ export class GPU {
   texture(w,h,format='float',pixels=null) {
     const gl=this.gl;
     const bitmap=typeof ImageBitmap!=='undefined'&&pixels instanceof ImageBitmap;
-    const integer=format==='uint',bytes=format==='byte'||format==='srgb'?4:integer?8:16;
+    const mono=format==='mono',integer=mono||format==='uint';
+    const scalar=format==='red';
+    const bytes=mono?2:scalar||format==='byte'||format==='srgb'?4:integer?8:16;
     const size=w*h*bytes;
     let tex;
     try {
@@ -126,16 +135,16 @@ export class GPU {
       if(!tex) throw new Error('Видеопамять недоступна');
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D,tex);
-      const filter=integer||(!this.linear&&format==='float')?gl.NEAREST:gl.LINEAR;
+      const filter=integer||scalar||(!this.linear&&format==='float')?gl.NEAREST:gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-      const internal=integer?gl.RGBA16UI:format==='srgb'?gl.SRGB8_ALPHA8:format==='byte'?gl.RGBA8:gl.RGBA32F;
+      const internal=scalar?gl.R32F:mono?gl.R16UI:integer?gl.RGBA16UI:format==='srgb'?gl.SRGB8_ALPHA8:format==='byte'?gl.RGBA8:gl.RGBA32F;
       gl.texStorage2D(gl.TEXTURE_2D,1,internal,w,h);
       if(pixels) {
         if(bitmap)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-        else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,integer?gl.RGBA_INTEGER:gl.RGBA,
+        else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,scalar?gl.RED:mono?gl.RED_INTEGER:integer?gl.RGBA_INTEGER:gl.RGBA,
           integer?gl.UNSIGNED_SHORT:format==='byte'||format==='srgb'?gl.UNSIGNED_BYTE:gl.FLOAT,pixels);
         this.check();
       }
@@ -154,8 +163,9 @@ export class GPU {
     const limit=Math.min(4096,this.maxSize);
     const width=Math.ceil(w/Math.ceil(w/limit)),height=Math.ceil(h/Math.ceil(h/limit));
     const count=Math.ceil(w/width)*Math.ceil(h/height);
-    const format=bitmap?'byte':pixels instanceof Float32Array?'float':'uint';
-    const size=count*width*height*(format==='byte'?4:format==='float'?16:8);
+    const mono=!!frame.monoPlane;
+    const format=mono?'mono':bitmap?'byte':pixels instanceof Float32Array?'float':'uint';
+    const size=count*width*height*(mono?2:format==='byte'?4:format==='float'?16:8);
     const tex=gl.createTexture(),target=gl.TEXTURE_2D_ARRAY;
     let layer=0;
     try {
@@ -164,7 +174,7 @@ export class GPU {
       gl.bindTexture(target,tex);
       gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
       gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-      gl.texStorage3D(target,1,format==='uint'?gl.RGBA16UI:format==='float'?gl.RGBA32F:gl.RGBA8,width,height,count);
+      gl.texStorage3D(target,1,mono?gl.R16UI:format==='uint'?gl.RGBA16UI:format==='float'?gl.RGBA32F:gl.RGBA8,width,height,count);
       if(!bitmap) gl.pixelStorei(gl.UNPACK_ROW_LENGTH,w);
       for(let y=0;y<h;y+=height) for(let x=0;x<w;x+=width) {
         const cw=Math.min(w-x,width),ch=Math.min(h-y,height);
@@ -173,8 +183,8 @@ export class GPU {
           try { gl.texSubImage3D(target,0,0,0,layer,cw,ch,1,gl.RGBA,gl.UNSIGNED_BYTE,tile); }
           finally { tile.close(); }
         } else {
-          gl.texSubImage3D(target,0,0,0,layer,cw,ch,1,format==='uint'?gl.RGBA_INTEGER:gl.RGBA,
-            format==='uint'?gl.UNSIGNED_SHORT:gl.FLOAT,pixels,(y*w+x)*4);
+          gl.texSubImage3D(target,0,0,0,layer,cw,ch,1,mono?gl.RED_INTEGER:format==='uint'?gl.RGBA_INTEGER:gl.RGBA,
+            mono||format==='uint'?gl.UNSIGNED_SHORT:gl.FLOAT,pixels,(y*w+x)*(mono?1:4));
         }
         layer++;
       }
@@ -189,7 +199,8 @@ export class GPU {
   }
   async upload(frame) {
     const isFloat=frame.pixels instanceof Float32Array;
-    const t=frame.w>this.maxSize||frame.h>this.maxSize?await this.layered(frame):this.texture(frame.w,frame.h,frame.bitmap?'byte':isFloat?'float':'uint',frame.bitmap||frame.pixels);
+    const format=frame.monoPlane?'mono':frame.bitmap?'byte':isFloat?'float':'uint';
+    const t=frame.w>this.maxSize||frame.h>this.maxSize?await this.layered(frame):this.texture(frame.w,frame.h,format,frame.bitmap||frame.pixels);
     if(frame.response){
       try {t.response=this.texture(256,frame.response.length/1024,'float',frame.response);}
       catch(error){this.destroy(t);throw error;}

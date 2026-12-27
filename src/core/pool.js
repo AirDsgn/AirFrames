@@ -80,6 +80,13 @@ export class WorkerPool {
   get busy() {return this.queue.length+this.workers.filter(w=>w.task).length;}
 }
 export const parallelism=Math.max(1,Math.min(3,Math.floor((navigator.hardwareConcurrency||4)/2),Math.floor((navigator.deviceMemory||4)/2)));
+// A third in-flight RAW can be useful on many-core laptops. Keep the
+// two-worker ceiling for unknown hardware, large frames and heavy edits.
+export function batchParallelism(items,compact){
+  if(parallelism>=3&&navigator.hardwareConcurrency>=8&&navigator.deviceMemory>=8&&
+     items.length>=3&&items.every(compact))return 3;
+  return Math.min(parallelism,2);
+}
 export const preview=new WorkerPool(1,'Просмотр');
 export const indexing=new WorkerPool(parallelism,'Каталог');
 export const photoInput=p=>({id:p.id,name:p.originalName||p.name,displayName:p.name,state:p.state,meta:p.meta,

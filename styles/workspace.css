@@ -115,6 +115,14 @@
 .filterbar .count {font-size:11px;color:#bdbdbd;border-left:1px solid #ffffff26;padding-left:10px;white-space:nowrap}
 .filterbar button.iconbtn {width:25px;height:25px}
 button.batch-apply {background:#282828;padding:8px 12px;font-size:12px;border-radius:10px}
+.batch-tools {display:flex;gap:6px;align-items:center;flex:none}
+.batch-tools [data-action=paste]:disabled {display:none}
+.batch-tools button.batch-light {background:#26323c;border-color:#5b84a685;color:#c7e4fc}
+.batch-tools button.batch-light:enabled:hover {background:#314452}
+@container board (max-width:755px) {
+  .batch-tools .batch-apply {width:36px;height:36px;flex:none;padding:6px;justify-content:center}
+  .batch-tools .batch-apply span {display:none}
+}
 #popover.filter-menu {padding:14px;width:238px}
 #detail {display:flex;flex-direction:column;background:#141414}
 #viewport {min-height:0;overflow:clip;position:relative;flex:1;isolation:isolate}

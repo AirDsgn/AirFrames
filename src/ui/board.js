@@ -70,6 +70,7 @@ export class Board {
         (selected?'<div class="row pop-rating">'+ratings(this.app.active)+'</div><hr>'+
         (this.app.catalogOnly?item('detail','info','Сведения о кадре','Space'):item('detail','maximize-2','Открыть кадр','Space'))+
         item('fit-selection','scan','К выделению','F')+'<hr>'+
+        (this.app.catalogOnly?'':item('auto-light','sparkles','Автокорректировка'))+
         (this.app.catalogOnly?'':item('copy','copy','Копировать настройки','Ctrl C')+item('paste','clipboard-paste','Применить настройки','Ctrl V'))+
         item('add-collection','folder-plus','В коллекцию')+'<hr>'+item('remove','trash-2','Удалить из проекта','Del','style="color:var(--danger)"'):
         item('add-files','image-plus','Добавить фотографии')+item('add-folder','folder-open','Добавить папку')+
@@ -111,7 +112,10 @@ export class Board {
       (filtered?button('clear-filter','x','Сбросить фильтр','iconbtn','',15):'')+
       button('survey-sort','arrow-up-down','Сортировка и группировка','iconbtn','aria-pressed="'+(this.app.survey.sort!=='import')+'"',16)+
       '<span class="count numeric">'+(selected?'Выбрано '+selected+' из '+n:filtered?n+' из '+all:plural(n))+'</span></div>'+
-      (selected>1?button('paste','clipboard-paste','Применить ко всем выбранным','quiet batch-apply','data-hint="Применить ко всем выбранным"'+(this.app.prefs.clipboard?'':' disabled'),16):'');
+      (selected>1&&!this.app.catalogOnly?'<div class="batch-tools">'+
+        button('batch-light','sparkles','Автокорректировка','quiet batch-apply batch-light',
+          'data-hint="Подобрать свет отдельно для каждого кадра"'+(this.app.autoJob||this.app.exporter.busy?' disabled':''),16)+
+        button('paste','clipboard-paste','Применить ко всем выбранным','quiet batch-apply','data-hint="Применить ко всем выбранным"'+(this.app.prefs.clipboard?'':' disabled'),16)+'</div>':'');
     show($('#boardTools'),!!all);
     show($('#boardEmpty'),!all);
     show($('#boardFiltered'),all>0&&!n);

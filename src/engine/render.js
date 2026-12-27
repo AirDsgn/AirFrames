@@ -19,7 +19,7 @@ function frameMap(rect,w,h){
 // An axis-aligned crop may be evaluated as an integer lattice in all eight
 // sensor orientations. Arbitrary fractional crops and horizon corrections
 // keep the continuous UV path. No decision depends on rounded tile origins.
-function coverageMap(map,source,crop,w,h) {
+export function coverageMap(map,source,crop,w,h) {
   if(crop.angle!==0)return null;
   const size=[source.w,source.h];
   const pts=[0,1,3,4,6,7].map(i=>map[i]*size[i%3]);
@@ -30,6 +30,15 @@ function coverageMap(map,source,crop,w,h) {
   const stepX=[Math.sign(xx),Math.sign(xy)],stepY=[Math.sign(yx),Math.sign(yy)];
   const firstPixel=[x+Math.min(0,stepX[0]+stepY[0]),y+Math.min(0,stepX[1]+stepY[1])];
   return {extent,stepX,stepY,firstPixel,outputSize:[w,h]};
+}
+export function samplingGrid(map,source,crop,w,h) {
+  const dx=Math.hypot(map[0]*source.w,map[1]*source.h)/w;
+  const dy=Math.hypot(map[3]*source.w,map[4]*source.h)/h;
+  const grid=[dx,dy].map(scale=>clamp(Math.ceil(scale-.00001),1,10));
+  const aligned=crop.angle===0 && dx>.999 && dy>.999 &&
+    ((dx>1.03&&dy>1.03)||(Math.abs(dx-1)<1e-5&&Math.abs(dy-1)<1e-5&&
+      Math.abs(map[6]*source.w-Math.round(map[6]*source.w))<.001&&Math.abs(map[7]*source.h-Math.round(map[7]*source.h))<.001));
+  return {grid,aligned};
 }
 export class Renderer {
   constructor(gpu) {
@@ -49,21 +58,17 @@ export class Renderer {
   }
   ingest(source,crop,rect,w,h,striped=false,onRows=null) {
     const map=transformUV(source.meta,crop,rect,source.orientation);
-    const dx=Math.hypot(map[0]*source.w,map[1]*source.h)/w;
-    const dy=Math.hypot(map[3]*source.w,map[4]*source.h)/h;
-    const grid=[dx,dy].map(scale=>clamp(Math.ceil(scale-.00001),1,10));
+    const {grid,aligned}=samplingGrid(map,source,crop,w,h);
     const coverage=coverageMap(map,source,crop,w,h);
     const apply=(name,params)=>striped?this.gpu.stripedPass(name,source,params,w,h,onRows):this.gpu.pass(name,source,params,w,h);
     if(coverage&&source.encoding===0&&source.format==='byte'&&!source.layerSize)
       return apply('raster',{...coverage,grid,transfer});
     const integer=source.format==='uint';
-    const program=source.layerSize?(integer?'layers16':'layers'):
+    const program=source.format==='mono'?(source.layerSize?'monoLayers':'mono16'):
+      source.layerSize?(integer?'layers16':'layers'):
       integer?(source.encoding===1?'camera16':'sensor'):
       source.encoding===2?'linearUV':
       source.encoding===0&&source.format==='byte'?'rasterUV':'ingest';
-    const aligned=crop.angle===0 && dx>.999 && dy>.999 &&
-      ((dx>1.03&&dy>1.03)||(Math.abs(dx-1)<1e-5&&Math.abs(dy-1)<1e-5&&
-        Math.abs(map[6]*source.w-Math.round(map[6]*source.w))<.001&&Math.abs(map[7]*source.h-Math.round(map[7]*source.h))<.001));
     const params={
       sensor:source,tiles:source,layerSize:source.layerSize,sourceSize:[source.w,source.h],
       uvMap:transformUV(source.meta,crop,fullRect(),source.orientation),
@@ -273,7 +278,9 @@ export class Renderer {
     const {gpu}=this;
     const table=lanczosTable(n,scale,origin,Math.round(origin*scale-offset));
     const kernels=gpu.texture(table.w,table.h,'float',table.pixels);
-    try{return gpu.pass('lanczos',t,{vertical,kernels},vertical?t.w:n,vertical?n:t.h);}
+    const mono=t.format==='red';
+    try{return gpu.pass(mono?'lanczosMono':'lanczos',t,{vertical,kernels},
+      vertical?t.w:n,vertical?n:t.h,mono&&!vertical?'red':'float');}
     finally{gpu.destroy(kernels);}
   }
   // The caller transfers ownership of the native-resolution tile here.
@@ -282,12 +289,12 @@ export class Renderer {
     const replace=next=>{gpu.release(t);t=next;};
     try {
       while(Math.min(scaleX,scaleY)>2) {
-        replace(gpu.pass('halve',t,{},Math.ceil(t.w/2),Math.ceil(t.h/2)));
+        replace(gpu.pass('halve',t,{},Math.ceil(t.w/2),Math.ceil(t.h/2),t.format==='red'?'red':'float'));
         scaleX/=2;scaleY/=2;dx/=2;dy/=2;
       }
       if(t.w!==w||Math.abs(scaleX-1)>.000001||Math.abs(dx)>.000001)
         replace(this.convolve(t,false,w,scaleX,ox,dx));
-      if(t.h!==h||Math.abs(scaleY-1)>.000001||Math.abs(dy)>.000001)
+      if(t.format==='red'||t.h!==h||Math.abs(scaleY-1)>.000001||Math.abs(dy)>.000001)
         replace(this.convolve(t,true,h,scaleY,oy,dy));
       if(screenSharp) replace(gpu.pass('sharpen',t,{sharp:[.32,.88,.32,.06]}));
       return t;

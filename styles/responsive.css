@@ -229,12 +229,19 @@
   #dock .separator {height:26px;margin-inline:2px}
 }
 @container board (max-width:355px) {
+  #boardTools {flex-wrap:wrap}
   #boardTools .filterbar .quiet span {display:none}
   #boardTools .count {max-width:93px;overflow:hidden;text-overflow:ellipsis}
 }
 @container board (max-width:310px) {
+  #boardTools {right:139px}
   #boardTools .count {display:none}
-  #boardTools .filterbar {padding-inline:1px}
+  #boardTools .filterbar {padding-inline:1px;gap:0}
+  #boardTools .filterbar .quiet {min-width:25px;width:25px;padding-inline:2px}
+  #boardTools .batch-tools {gap:2px}
+  #boardTools .batch-apply {width:28px;height:33px;padding:5px}
+  #boardZoom .iconbtn {width:22px}
+  #boardZoom #zoomValue {width:42px;min-width:42px}
   #dock .dock-btn {min-width:38px;padding-inline:3px}
 }
 @media(min-width:500px) and (max-width:700px) and (max-height:500px) {

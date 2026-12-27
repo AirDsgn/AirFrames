@@ -1,0 +1,171 @@
+"""Exercise the actual DNG import, five-slider batch and WebGL export in each edition."""
+import argparse
+from base64 import b64decode
+from io import BytesIO
+from pathlib import Path
+from PIL import Image, TiffImagePlugin
+from bridgeqa import editor, portable
+from field_workflow import attach, click, ready, reload
+
+
+def dng(path, width, height, maximum, vertical=False):
+    # A real one-channel, camera-linear DNG. No JPEG preview is supplied.
+    tags=TiffImagePlugin.ImageFileDirectory_v2()
+    model='RICOH GR IV Monochrome'
+    for k,v in [(254,0),(262,34892),(271,'RICOH IMAGING COMPANY, LTD.'),(272,model),(274,6 if vertical else 1),
+                (50706,bytes((1,4,0,0))),(50707,bytes((1,1,0,0))),(50708,model),(50714,128),(50717,16383)]:
+        if k in (50706,50707):tags.tagtype[k]=1
+        tags[k]=v
+    tags[34665]={34855:320,36867:'2026:12:19 14:55:01',37386:TiffImagePlugin.IFDRational(183,10)}
+    line=b''.join((128+maximum*i//(width-1)).to_bytes(2,'little') for i in range(width))
+    Image.frombytes('I;16',(width,height),line*height).save(path,format='TIFF',tiffinfo=tags)
+    return path
+
+
+def export(p, mode, fmt, comparison=False):
+    # Use a fresh OPFS directory. With sharpening off, its radius cannot
+    # change any pixel, but a custom value deliberately selects the tile path.
+    return p.evaluate("""async ([mode,format,comparison])=>{
+        const root=await navigator.storage.getDirectory();
+        const dir=await root.getDirectoryHandle(crypto.randomUUID(),{create:true});
+        const originals=af.photos.slice(0,2);
+        const inputs=originals.map(x=>({...x,state:{...x.state,SharpenRadius:comparison?1.1:1}}));
+        const result=await af.exporter.start(inputs,{format,mode,sharp:true,quality:.88,
+          metadata:{camera:true,time:'original',gps:false,exif:true}},true,dir);
+        const outputs=[];
+        for(const r of result.results){
+            const file=await(await dir.getFileHandle(r.name)).getFile();
+            const data=await new Promise((resolve,reject)=>{
+              const reader=new FileReader();reader.onerror=reject;
+              reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file);
+            });
+            outputs.push([r.path,data]);
+        }
+        return outputs;
+    }""",[mode,fmt,comparison])
+
+
+def check(p,out,quick=False):
+    out.mkdir(parents=True,exist_ok=True)
+    attach(p)
+    if p.evaluate('!!af.project'):p.evaluate('()=>af.goHome()')
+    p.evaluate("()=>af.createProject('Автоматический свет')")
+    paths=[dng(out/'low.dng',3888,2592,1300),dng(out/'high.dng',960,640,16000,True)]
+    untouched=out/'third.jpg'
+    Image.new('RGB',(320,240),(186,101,23)).save(untouched)
+    p.locator('#files').set_input_files([*paths,untouched])
+    ready(p,'af.photos.length===3&&!af.imports.size||af.errorLog.length',100)
+    assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
+    assert p.evaluate('af.lastImport.count===3&&af.lastImport.time>0&&af.lastImport.fps>0')
+    assert p.evaluate('af.photos.every(x=>x.lightMeter.ev.length===9&&x.lightMeter.key==="full")')
+    p.evaluate("""()=>{
+        for(const [i,x] of af.photos.entries())x.state={...x.state,Contrast2012:[21,-11,7][i],
+          Exposure2012:.42,Highlights2012:-21,Shadows2012:19,Whites2012:-15,Blacks2012:12};
+        af.storePhotos(af.photos);
+        window.original=af.photos.map(p=>structuredClone(p.state));
+        af.select(af.photos.slice(0,2).map(x=>x.id));
+        af.board.fit();
+    }""")
+    ready(p,'!!af.inspector.hist')
+    click(p,'batch-light')
+    ready(p,'!!af.lastAutoLight')
+    metrics=p.evaluate('af.lastAutoLight')
+    assert metrics['count']==metrics['cached']==metrics['changed']==2 and not metrics['skipped'],metrics
+    assert p.evaluate("""()=>{
+        const keys=['Exposure2012','Highlights2012','Shadows2012','Whites2012','Blacks2012'];
+        window.adjusted=af.photos.map(x=>structuredClone(x.state));
+        return adjusted[0].Exposure2012>0&&adjusted[1].Exposure2012<0&&
+          adjusted.every((s,i)=>Object.keys(s).every(k=>i<2&&keys.includes(k)||
+              JSON.stringify(s[k])===JSON.stringify(original[i][k])))&&
+          keys.every(k=>+document.getElementById('range-'+k).value===adjusted[0][k]);
+    }""")
+    click(p,'undo')
+    assert p.evaluate('JSON.stringify(original)===JSON.stringify(af.photos.map(x=>x.state))')
+    click(p,'redo')
+    assert p.evaluate('JSON.stringify(adjusted)===JSON.stringify(af.photos.map(x=>x.state))')
+    click(p,'auto-light')
+    ready(p,'af.lastAutoLight.changed===0')
+    assert p.evaluate('af.history.past.at(-1).rows.length===2')
+    ready(p,'!af.dirtyThumbs.size&&!af.pendingThumbs.size',60)
+    p.mouse.move(3,5)
+    p.screenshot(path=out/'auto-light.png',animations='disabled')
+    if not quick:
+        # Simulate an older catalog without readings. Its ungraded linear
+        # preview can be metered again even without access to the original.
+        p.evaluate("""async()=>{
+            for(const photo of af.photos)delete photo.lightMeter;
+            af.storePhotos(af.photos);await af.saves.flush();
+        }""")
+        expected=p.evaluate('adjusted')
+        reload(p)
+        assert p.evaluate('af.photos.map(x=>x.state)')==expected
+        p.evaluate("af.select(af.photos.slice(0,2).map(x=>x.id))")
+        click(p,'auto-light')
+        ready(p,'af.lastAutoLight?.cached===0&&!af.autoJob',60)
+        assert p.evaluate('af.lastAutoLight.changed===0&&af.lastAutoLight.skipped===0')
+        assert p.evaluate('af.photos.slice(0,2).every(x=>x.lightMeter.key==="full")')
+        p.evaluate("""()=>{
+            af.photos[0].state.crop={...af.photos[0].state.crop,x:0,w:.5};
+            window.oldLight=structuredClone(af.photos[0].state);
+        }""")
+        assert p.evaluate("""async()=>{
+            const work=af.action('auto-light');
+            af.autoJob.cancel();
+            await work;
+            return !af.autoJob&&JSON.stringify(oldLight)===JSON.stringify(af.photos[0].state);
+        }""")
+        p.evaluate("()=>af.action('auto-light')")
+        assert p.evaluate("""af.lastAutoLight.cached===1&&af.photos[0].lightMeter.key!=='full'&&
+          af.photos[0].state.crop.w===.5&&af.photos[0].state.Exposure2012>oldLight.Exposure2012""")
+        p.evaluate("s=>af.photos.forEach((x,i)=>x.state=s[i])",expected)
+    for mode,fmt in [('long','jpeg')]+([] if quick else [('long','webp')]):
+        fast=export(p,mode,fmt)
+        baseline=None if quick else export(p,mode,fmt,True)
+        assert len(fast)==2 and (quick or len(baseline)==2)
+        for i,(path,content) in enumerate(fast):
+            assert path=='dng-light-mono',path
+            raw=b64decode(content,validate=True)
+            image=Image.open(BytesIO(raw))
+            assert image.size==[(1920,1280),(1280,1920)][i]
+            assert image.format==fmt.upper()
+            meta=image.getexif()
+            assert meta[272]=='RICOH GR IV Monochrome' and meta[274]==1 and 34853 not in meta
+            assert meta.get_ifd(34665)[36867]=='2026:12:19 14:55:01'
+            assert image.convert('L').getextrema()[1]>110
+            if baseline:
+                slow,encoded=baseline[i]
+                assert not slow.startswith('dng-light-')
+                reference=Image.open(BytesIO(b64decode(encoded)))
+                assert reference.convert('RGB').tobytes()==image.convert('RGB').tobytes()
+    if not quick:
+        # The first click remeasures an old display-referred source. A
+        # manual edit made in flight wins, even with a different selection.
+        assert p.evaluate("""async()=>{
+            const x=af.photos[2];
+            af.select([x.id]);
+            delete x.lightMeter;
+            const job=af.action('auto-light');
+            af.adjust({Exposure2012:1.27});
+            await job;
+            return af.lastAutoLight.skipped===1&&x.state.Exposure2012===1.27;
+        }""")
+        assert p.evaluate("""async()=>{
+            const x=af.photos[2];
+            const first=structuredClone(af.photos[0].state);
+            await af.action('auto-light');
+            return af.lastAutoLight.count===1&&af.lastAutoLight.changed===1&&
+              x.state.Exposure2012!==1.27&&x.state.Contrast2012===7&&
+              JSON.stringify(af.photos[0].state)===JSON.stringify(first);
+        }""")
+    assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
+    print('PASS DNG, exposure direction, five keys only, batch undo/redo, idempotence, EXIF, rotated output',metrics,flush=True)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out',type=Path)
+    parser.add_argument('--native',action='store_true')
+    parser.add_argument('--html',type=Path)
+    opts=parser.parse_args()
+    with portable(opts.html) if opts.html else editor(opts.native) as page:
+        check(page,opts.out)

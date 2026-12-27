@@ -198,7 +198,9 @@ document.addEventListener('pointerover',e=>{
     tip.textContent=el.dataset.hint;tip.hidden=false;
     const r=el.getBoundingClientRect();
     tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,r.left+(r.width-tip.offsetWidth)/2))+'px';
-    tip.style.top=(r.bottom+10+tip.offsetHeight>innerHeight?r.top-tip.offsetHeight-8:r.bottom+8)+'px';
+    const above=r.bottom+10+tip.offsetHeight>innerHeight||
+      (el.hasAttribute('data-hint-above')&&r.top>tip.offsetHeight+8);
+    tip.style.top=(above?r.top-tip.offsetHeight-8:r.bottom+8)+'px';
   },440);
 });
 document.addEventListener('pointerout',e=>{if(owner&&!owner.contains(e.relatedTarget)) hideTip();});
