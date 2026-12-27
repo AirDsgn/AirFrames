@@ -38,6 +38,33 @@
 .speed-time {display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:11px;margin-bottom:9px}
 .speed-time span {flex:1;min-width:max-content}
 .speed-time b {display:block;font-size:16px;font-weight:560;letter-spacing:-.025em;color:var(--bright)}
+/* Laptop windows at 125–150% scaling. Keep the test buttons above
+   the fixed footer, with details and long diagnostic text scrollable. */
+@media (min-width:640px) and (max-height:860px) {
+  .speed-modal {width:578px}
+  .speed-modal .modal-head {padding-block:8px}
+  .speed-modal .modal-content {padding-block:14px}
+  .speed-modal .modal-footer {padding-block:10px}
+  .speed-panel {gap:12px;line-height:1.4}
+  .speed-panel #speedCard {padding-block:10px}
+  .speed-report {padding:9px 12px}
+  .speed-report strong,.speed-file {margin-top:5px}
+  .speed-report dl {margin-top:8px;padding-top:7px}
+  #speedDetails {margin-top:4px}
+  .speed-test {padding-top:11px}
+  .speed-panel .speed-test-actions {margin-top:8px}
+}
+@media (min-width:880px) and (max-height:747px) {
+  .speed-modal:has(#speedRecent:not([hidden])) {width:816px}
+  .speed-panel:has(#speedRecent:not([hidden])) {
+    grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);
+    grid-template-rows:auto auto 1fr;
+    column-gap:22px;
+    align-items:start;
+  }
+  #speedRecent {grid-area:1 / 2 / 4 / 3;border-left:1px solid var(--edge);padding-left:21px}
+  #speedData {grid-template-columns:1fr}
+}
 @media (max-width:1230px) {#app:not([data-page=home]) .speed-button {display:none}}
 @media (max-width:900px) {.home-tools .speed-button {display:none}}
 @media (max-width:460px) {

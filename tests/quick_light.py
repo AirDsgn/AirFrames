@@ -179,6 +179,23 @@ def check(p,out,quick=False,standalone=False):
         assert p.locator('#dialog').get_by_text('155H Exclusive Edition').count()==1
         assert p.locator('#speedCard').get_by_text('свободно',exact=False).count()==1
     p.locator('#dialog').screenshot(path=out/'performance.png',animations='disabled')
+    # At laptop display scales the docked footer must not obscure the
+    # diagnostic buttons. Check both the compact and split layouts.
+    viewport=p.viewport_size
+    if viewport:
+        try:
+            for width,height in [(1366,768),(1200,644)]:
+                p.set_viewport_size({'width':width,'height':height})
+                ready(p,f'innerWidth==={width}&&innerHeight==={height}',10)
+                assert p.evaluate("""()=>{
+                    const panel=document.querySelector('#dialog .modal-content');
+                    const bounds=panel.getBoundingClientRect();
+                    const buttons=document.querySelector('.speed-test-actions').getBoundingClientRect();
+                    return panel.scrollWidth<=panel.clientWidth&&buttons.top>=bounds.top&&
+                      buttons.bottom+4<=bounds.bottom&&buttons.right<=bounds.right;
+                }""")
+        finally:
+            p.set_viewport_size(viewport)
     p.locator('#speedDetails').click()
     assert p.locator('#speedDetails').get_attribute('aria-expanded')=='true'
     p.locator('#dngEngine').select_option('compatible')

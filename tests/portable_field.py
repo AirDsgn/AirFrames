@@ -45,11 +45,19 @@ def launch(ctx, html, document=False):
     return page
 
 
+def product_version(page):
+    # The app can change without an IndexedDB upgrade. Read the release
+    # from the running document so a stale HTML file cannot pass the test.
+    version=page.locator('#productAboutCard .air-version')
+    return tuple(map(int,version.text_content().strip().split('.'))) if version.count() else ()
+
+
 def migration(browser, html, previous, root, folder, document):
     ctx=offline_context(browser)
     test=folder/'AirFrames.html'
     shutil.copyfile(previous,test)
     page=launch(ctx,test,document)
+    before=product_version(page)
     page.evaluate("af.createProject('Проверка HTML')")
     mono=raw_target(root/'tele-level.dng',False)
     page.locator('#files').set_input_files([root/'W-001.jpg',mono])
@@ -61,6 +69,7 @@ def migration(browser, html, previous, root, folder, document):
     page.close()
     shutil.copyfile(html,test)
     page=launch(ctx,test,document)
+    after=product_version(page)
     page.evaluate("id=>af.openProject(af.projects.find(p=>p.id===id))",old['pid'])
     ready(page,"af.photos.length===2&&!af.imports.size&&shot('tele-level').meta.sources?.pitch")
     now=page.evaluate("""async()=>{
@@ -72,7 +81,15 @@ def migration(browser, html, previous, root, folder, document):
             monoSHA:Array.from(digest,v=>v.toString(16).padStart(2,'0')).join(''),
             original:file.size,model:p.meta.model,gps:p.meta.gps?.latitude};
     }""")
-    assert old['version']<now['version']==3 and old['id']==now['id'] and old['pid']==now['pid']
+    assert 1<=old['version']<=now['version']==3,(old,now)
+    if before or old['version']==now['version']:
+        assert before and before<after,(before,after)
+    assert old['id']==now['id'] and old['pid']==now['pid']
+    assert page.evaluate("""async()=>{
+        const file=await af.db.original(shot('W-001').id);
+        const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+        return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+    }""")==hashlib.sha256((root/'W-001.jpg').read_bytes()).hexdigest()
     assert now['rating']==4 and now['thumb'] and now['original']==(root/'W-001.jpg').stat().st_size,now
     assert now['model']=='RICOH GR IV Monochrome' and now['gps']==50.25,now
     assert now['monoId']==old['monoId'] and now['monoSHA']==hashlib.sha256(mono.read_bytes()).hexdigest()
@@ -80,7 +97,8 @@ def migration(browser, html, previous, root, folder, document):
     page.evaluate("async()=>{af.historyStep();await af.saves.flush()}")
     assert page.evaluate("af.photos.every(p=>p.rating===0)")
     ctx.close()
-    print('PASS previous standalone catalog, original, preview, rating, newly read GPS, DNG level, lens and undo')
+    print('PASS offline catalog, JPEG and DNG originals, preview, rating, GPS, level, lens and undo',
+          before, '→', after, 'IndexedDB',old['version'], '→', now['version'])
 
 
 if __name__=='__main__':

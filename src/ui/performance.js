@@ -152,6 +152,7 @@ export async function performancePanel(app){
       const progress=label=>{
         if(!panel.isConnected)throw new DOMException('Остановлено','AbortError');
         result.innerHTML='<div class="row">'+icon('cpu',16)+escape(label)+'</div>';
+        result.scrollIntoView({block:'nearest'});
       };
       try{
         const p=await refreshHardware(app);
