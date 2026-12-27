@@ -42,7 +42,7 @@ def measure(page,paths,count):
             metadata:{exif:true,camera:true,time:'original'}});
           return {n:result.results.length,seconds:(performance.now()-at)/1000,
             peakTextureBytesPerWorker:Math.max(...result.results.map(x=>x.gpuPeak)),
-            paths:result.results.map(x=>x.path||'tiles')};
+            paths:result.results.map(x=>x.renderPath||'tiles')};
         }""")
     output['paths']=dict(Counter(output['paths']))
     assert output['n']==count

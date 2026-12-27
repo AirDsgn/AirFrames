@@ -206,7 +206,7 @@ export class Exporter {
         }
         if(res.decoded)input.meta=res.decoded;
         results[i]={name:names[i],width:res.w,height:res.h,size:res.size,crop:res.crop,focus:res.focus,
-          path:res.path||'tiles',gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
+          renderPath:res.renderPath||'tiles',gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
         this.completed++;parts.delete(i);update();
       }
     };

@@ -12,7 +12,7 @@ export async function correctLight(app){
   if(app.exporter.busy)return notify('Дождитесь завершения экспорта.');
   app.commit();
   const start=performance.now(),project=app.project;
-  const items=app.selected.map(photo=>({photo,state:photo.state,key:meterKey(photo.state,photo.meta)}));
+  const items=app.selected.map(photo=>({photo,state:photo.state,meta:photo.meta,key:meterKey(photo.state,photo.meta)}));
   if(!items.length)return notify('Выберите кадры для автокорректировки.');
   const pending=items.filter(({photo,key})=>!validMeter(photo.lightMeter,key));
   const cached=items.length-pending.length;
@@ -30,7 +30,7 @@ export async function correctLight(app){
       while(!job.cancelled&&next<pending.length){
         const item=pending[next++];
         try{
-          const m=await pool.run('meter',{...photoInput(item.photo),state:item.state});
+          const m=await pool.run('meter',{...photoInput(item.photo),state:item.state,meta:item.meta});
           if(job.cancelled)return;
           if(!validMeter(m,item.key))throw Error('Изменилась геометрия или калибровка кадра');
           item.reading=m;
@@ -55,12 +55,13 @@ export async function correctLight(app){
   let skipped=0;
   for(const {photo:p,state,key,reading} of items){
     // Never overwrite a manual correction made while a slow original opened.
+    const currentKey=meterKey(p.state,p.meta);
     if(app.byId(p.id)!==p||app.removing?.has(p.id)||app.inspector.cropDraft||
-       key!==meterKey(p.state,p.meta)||autoKeys.some(k=>p.state[k]!==state[k])){
+       (key!==currentKey&&!validMeter(reading,currentKey))||autoKeys.some(k=>p.state[k]!==state[k])){
       skipped++;continue;
     }
     if(reading){p.lightMeter=reading;readings.push(p);}
-    if(!validMeter(p.lightMeter,key)){skipped++;continue;}
+    if(!validMeter(p.lightMeter,currentKey)){skipped++;continue;}
     const patch=autoLight(p.lightMeter,p.state.Contrast2012);
     if(!patch){skipped++;continue;}
     if(autoKeys.some(k=>patch[k]!==p.state[k])){

@@ -11,7 +11,7 @@ import {NeuralEngine} from '../engine/onnx.js';
 import {renderExport} from '../engine/export.js';
 import {crc32} from '../core/archive.js';
 import {writeProxy,readProxy,readProxyPixels,proxyBound} from '../engine/proxies.js';
-import {measureLight} from '../engine/light.js';
+import {measureLight,meterKey} from '../engine/light.js';
 import {compareDetail} from '../metadata/visual.js';
 import {contactTile} from '../engine/contact-sheet.js';
 
@@ -210,11 +210,17 @@ async function work(kind,data,signal,check) {
     const saved=await readProxyPixels(data);
     check();
     if(saved)return measureLight(saved,data.state,data.meta);
+    // A linked file can still have a provisional camera white. prepare()
+    // resolves it in its worker copy. Both keys describe the same edit,
+    // before and after the inspector receives the camera calibration.
+    const catalogKey=data.meta.previewOnly?meterKey(data.state,data.meta):null;
     renderer??=await createRenderer({lazy:true});
     try{
       const proxy=await prepare(data,'board',signal);
       check();
-      return measureLight({pixels:renderer.gpu.read(proxy),w:proxy.w,h:proxy.h},data.state,proxy.meta);
+      const reading=measureLight({pixels:renderer.gpu.read(proxy),w:proxy.w,h:proxy.h},data.state,proxy.meta);
+      if(catalogKey&&catalogKey!==reading.key)reading.catalogKey=catalogKey;
+      return reading;
     }finally{evict(data.id);renderer.gpu.trim(16*1024**2);}
   }
   renderer??=await createRenderer({lazy:true});

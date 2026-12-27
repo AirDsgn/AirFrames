@@ -46,7 +46,7 @@ def main():
               if(!data.some((x,i)=>i%4===0&&x>60))throw Error('empty export');
               const renderer=engine.gpu.renderer;
               engine.gpu.destroy(src);engine.dispose();
-              return {renderer,effect_ms:effect,sha256:digest,path:test.path||'tiles'};
+              return {renderer,effect_ms:effect,sha256:digest,path:test.renderPath||'tiles'};
             }""")
             print(name,data,flush=True)
             out=OUT/(name+'.mp4')

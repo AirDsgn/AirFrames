@@ -31,15 +31,18 @@ def export(p, mode, fmt, comparison=False):
         const originals=af.photos.slice(0,2);
         const inputs=originals.map(x=>({...x,state:{...x.state,SharpenRadius:comparison?1.1:1}}));
         const result=await af.exporter.start(inputs,{format,mode,sharp:true,quality:.88,
-          metadata:{camera:true,time:'original',gps:false,exif:true}},true,dir);
+          metadata:{camera:true,time:'original',gps:false,exif:true,json:true}},true,dir);
+        const manifest=await(await dir.getFileHandle('metadata.json')).getFile();
+        const {photos}=JSON.parse(await manifest.text());
         const outputs=[];
         for(const r of result.results){
+            if(!photos.some(x=>x.relativePath===r.name))throw new Error('Photo missing from manifest: '+r.name);
             const file=await(await dir.getFileHandle(r.name)).getFile();
             const data=await new Promise((resolve,reject)=>{
               const reader=new FileReader();reader.onerror=reject;
               reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file);
             });
-            outputs.push([r.path,data]);
+            outputs.push([r.renderPath,data]);
         }
         return outputs;
     }""",[mode,fmt,comparison])
@@ -156,6 +159,22 @@ def check(p,out,quick=False):
             return af.lastAutoLight.count===1&&af.lastAutoLight.changed===1&&
               x.state.Exposure2012!==1.27&&x.state.Contrast2012===7&&
               JSON.stringify(af.photos[0].state)===JSON.stringify(first);
+        }""")
+        # A linked frame may have a provisional white while the inspector
+        # displays another photo. Resolve the original with a custom tint.
+        assert p.evaluate("""async()=>{
+            const [first,x]=af.photos;
+            af.select([first.id,x.id],first.id);
+            const provisional=x.meta.kelvin===5200?6500:5200;
+            x.meta={...x.meta,previewOnly:true,proxy:null,kelvin:provisional};
+            x.state={...x.state,Temperature:provisional,Tint:7,Exposure2012:1.27};
+            delete x.lightMeter;
+            await af.action('auto-light');
+            const m=x.lightMeter;
+            if(af.lastAutoLight.skipped||!m?.catalogKey||m.key===m.catalogKey||
+               x.state.Tint!==7||x.state.Exposure2012===1.27)return false;
+            await af.action('auto-light');
+            return af.lastAutoLight.cached===2&&af.lastAutoLight.changed===0;
         }""")
     assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
     print('PASS DNG, exposure direction, five keys only, batch undo/redo, idempotence, EXIF, rotated output',metrics,flush=True)

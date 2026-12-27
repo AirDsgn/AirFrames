@@ -40,7 +40,7 @@ export async function quickDNG(engine,source,s,options,{w,h,crop,focus,size},pro
     const blob=await canvas.convertToBlob({type,quality:options.quality??.88});
     if(blob.type!==type||!blob.size||gpu.gl.isContextLost())return null;
     progress?.(1);
-    return {blob,w,h,focus,crop,path:mono?'dng-light-mono':'dng-light-rgb'};
+    return {blob,w,h,focus,crop,renderPath:mono?'dng-light-mono':'dng-light-rgb'};
   }catch(error){
     // Memory pressure or missing WebGL canvas serialization: use the
     // bounded tiled path. Never replace RAW samples with an 8-bit preview.

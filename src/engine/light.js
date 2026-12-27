@@ -14,7 +14,8 @@ export function meterKey(s,meta){
   return region||wb?JSON.stringify([region,wb]):'full';
 }
 export function validMeter(m,key){
-  return m?.version===1&&m.key===key&&Array.isArray(m.ev)&&m.ev.length===9&&
+  return m?.version===1&&typeof key==='string'&&(m.key===key||m.catalogKey===key)&&
+    Array.isArray(m.ev)&&m.ev.length===9&&
     m.ev.every((v,i)=>Number.isFinite(v)&&v>=-20&&v<=6&&(!i||v>=m.ev[i-1]));
 }
 
