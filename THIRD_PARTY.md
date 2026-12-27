@@ -16,6 +16,8 @@
 
 This software is based in part on the work of the Independent JPEG Group.
 
+[Чтение полос lossless JPEG](wasm/src/dng_stream.hpp) и [вариант AHD для WebAssembly SIMD](wasm/src/dng_ahd.hpp) входят в исходники декодера AirFrames 1.3.0. Для AHD использованы правила вычислений и обработки границ [LibRaw](https://github.com/LibRaw/LibRaw/blob/81b02b2d1a20fccdf6cc957fe4a689671be37554/src/demosaic/ahd_demosaic.cpp), © 2019–2026 LibRaw LLC и © 1997–2018 Dave Coffin. Код в `dng_ahd.hpp` предоставляется по [CDDL 1.0](licenses/LICENSE.CDDL). В AirFrames добавлены отдельные буферы компонентов Lab, векторное сравнение соседей и подсчёт суммы по столбцам. Исходный архив LibRaw собирается без изменений.
+
 [Исходный код обёртки](wasm/src/decoder.cpp), [адаптер чтения по страницам](wasm/src/file_stream.hpp) и [скрипт сборки](wasm/src/build.sh) поставляются с декодером. Скрипт содержит точные адреса исходников и SHA-256 входных архивов. Для пересборки нужен Emscripten 4.0.23, Bash, Python 3, GNU make, curl, tar и обычный инструментарий GNU. Активируйте окружение SDK и из корня AirFrames вызовите `bash wasm/src/build.sh /абсолютный/путь/к/рабочему/каталогу`. Рабочий каталог предусмотрен для промежуточных файлов сборки. Воспроизводить эту сборку для начала работы с редактором не требуется.
 
 Встроенный [sRGB.icc](assets/sRGB.icc) создан через Little CMS, описание `sRGB built-in`, строка авторских прав `No copyright, use freely`. Профиль включается в TIFF, создаваемый редактором.
@@ -43,8 +45,8 @@ AirFrames S и D обучены для этой поставки на синте
 
 |Файл|SHA-256|
 |---|---|
-|`wasm/libraw.mjs`|`4435b74087adbc96da5a74022264dc4ae0a997ab0e9bbd41833f7672f1c7b7ea`|
-|`wasm/libraw.wasm`|`4664b743569962250f82f039e8f4f7c6361baf488c4f4fc887c9067083ad2112`|
+|`wasm/libraw.mjs`|`852ab61b4e1968de81f4e3a4dfa72be252853acd1945de74b0fa485f48f90fe0`|
+|`wasm/libraw.wasm`|`bfd9ec9b0e085be747f141b6bb211c344e92cbd6c247e32d212973243cec10e2`|
 |`wasm/src/libraw.tar.gz`|`83626bd442484611d6c1e525858e3e3dc8e61b844e65b6498ec11b9a99963636`|
 |`wasm/airframes-s.onnx`|`a0aa4718d374e7c3878a8a4a7143a7c4630b43d2c4c3675cb421248a61e3ce47`|
 |`wasm/airframes-d.onnx`|`f5be807fded8e7f58785a0506c9646be825562887c9d56316eb4bc59fd5699ce`|
