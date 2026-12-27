@@ -39,9 +39,9 @@ jobs:
       matrix:
         os:
           - windows-latest
-          # Opt-in for this preview only when hosted Macs are unavailable.
-          # Tags, main, manual runs and normal previews require a native Mac.
-          - "${{ github.ref == 'refs/heads/feature/ultra7-155h' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
+          # Opt in on a push only when a hosted Mac cannot be allocated.
+          # Normal releases, tag builds and manual builds use a native Mac.
+          - "${{ github.event_name == 'push' && github.ref_type == 'branch' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
           - ubuntu-latest
     env:
       PYTHONUTF8: "1"
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Build and verify both macOS slices on Linux for a preview
+      - name: Build and verify both macOS slices on Linux
         if: matrix.os == 'darwin-cross'
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
