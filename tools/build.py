@@ -13,14 +13,23 @@ OS = {"win32":"windows","darwin":"darwin","linux":"linux"}[sys.platform]
 ARCH = {"x86_64":"amd64","amd64":"amd64","aarch64":"arm64","arm64":"arm64"}.get(platform.machine().lower())
 ARCHES = ("amd64","arm64")
 
-def compile_for(target,arch,desktop):
-    output = ROOT/"dist"/(("desktop-" if desktop else "")+target+"-"+arch)/(APP+(".exe" if target=="windows" else ""))
+def compile_for(target,arch,desktop,exclusive=False):
+    if exclusive and (target,arch,desktop)!=("windows","amd64",True):
+        raise ValueError("The Core Ultra 7 launcher requires x64 Windows Desktop")
+    prefix="desktop-intel155h-" if exclusive else "desktop-" if desktop else ""
+    output = ROOT/"dist"/(prefix+target+"-"+arch)/(APP+(".exe" if target=="windows" else ""))
     output.parent.mkdir(exist_ok=True,parents=True)
     flags = "-s -w -buildid=" + (" -H=windowsgui" if target=="windows" else "")
     tags = ["-tags=appbundle"] if target=="darwin" else []
     if desktop:tags=["-tags=desktop"]
+    extra={}
+    if exclusive:
+        # Meteor Lake supports the x86-64-v3 ISA. Do not require v3 of
+        # regular Windows x64 users or change the ARM64 target.
+        flags+=" -X main.desktopVariant=intel155h"
+        extra["GOAMD64"]="v3"
     run(["go","build","-trimpath","-buildvcs=false","-ldflags="+flags,*tags,"-o",output,"."],
-        GOOS=target,GOARCH=arch)
+        GOOS=target,GOARCH=arch,**extra)
     output.chmod(0o755)
     print(f"Built {target}/{arch}: {output.name}",flush=True)
     return output
@@ -36,6 +45,8 @@ def build(target,arches,check=False,desktop=False):
     binaries={arch:compile_for(target,arch,desktop) for arch in arches}
     if desktop and target=="windows":
         from native_tools import place_ffmpeg
+        if "amd64" in binaries and len(arches)>1:
+            binaries["intel155h"]=compile_for(target,"amd64",desktop,exclusive=True)
         place_ffmpeg(binaries)
     application=bundle(list(binaries.values())) if target=="darwin" else None
     if target==OS and ARCH in binaries:

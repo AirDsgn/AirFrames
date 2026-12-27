@@ -38,7 +38,8 @@ def package_desktop(binaries):
     from archive import documents, write_archive
     root=APP+' Desktop/'
     for arch,path in binaries.items():
-        name='Windows-Desktop'+('-ARM64' if arch=='arm64' else '')
+        name={'amd64':'Windows-Desktop','arm64':'Windows-Desktop-ARM64',
+              'intel155h':'Intel-Core-Ultra-7-155H-Exclusive'}[arch]
         rows=[(root+path.name,path,True),(root+'ffmpeg.exe',path.parent/'ffmpeg.exe',True),
               (root+'benchmark_windows_gpu.bat',ROOT/'benchmark_windows_gpu.bat',False),
               (root+'DESKTOP.md',ROOT/'desktop/README.md',False)]

@@ -1,4 +1,5 @@
 import {defaults} from '../core/settings.js';
+import {refreshHardware,planBatch,startStats,addStats,finishStats,checkPressure} from '../core/acceleration.js';
 import {cleanPhoto} from '../core/storage.js';
 import {importSpace} from '../core/import-space.js';
 import {maxProxyBytes,proxyBytes} from '../engine/proxy-data.js';
@@ -88,7 +89,14 @@ async function runImport(app,images,folderName,{folder,resume=false}){
   }
   app.imports.set(id,job);app.showJobs();
   const timer=setInterval(updateTime,1000);
-  const count=batchParallelism(images,file=>/\.dng$/i.test(file.name)&&file.size<=52*1024**2);
+  job.cancel=()=>{job.cancelled=true;};
+  const profile=await refreshHardware(app);
+  const compact=file=>/\.dng$/i.test(file.name)&&file.size<=52*1024**2;
+  const plan=planBatch(profile,'import',images.length,batchParallelism(images,compact),
+    0,images.every(compact),app.exporter.busy||app.imports.size>1);
+  const {count}=plan;
+  const stats=startStats(plan);
+  app.liveImport=stats;
   const pool=new WorkerPool(count,'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
   // A worker can be closing an OPFS writable. Let that write settle
   // before removal, otherwise a late cache file can outlive its photo.
@@ -159,6 +167,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     if(added.length>pool.count)await frame();
     async function process(){
       while(cursor<added.length&&!job.cancelled){
+        await checkPressure(stats,pool);
+        if(cursor>=added.length||job.cancelled)break;
         const i=queue[cursor++],p=added[i],item=images[i];
         let journal=false,retry=false;
         // Reserve a full plane for each in-flight decoder. Return the
@@ -176,8 +186,10 @@ async function runImport(app,images,folderName,{folder,resume=false}){
             journal=true;
           }
           if(job.cancelled)throw cancelled();
-          const write=folder||resume?Promise.resolve():app.db.store(p.id,file);
-          const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,catalogOnly:app.catalogOnly,
+          const writeStart=performance.now();
+          let stored=0;
+          const write=folder||resume?Promise.resolve():app.db.store(p.id,file).then(()=>{stored=performance.now()-writeStart;});
+          const task=pool.run('index',{id:p.id,file,name:p.originalName,linked:!!folder,noCache,gpuIndex:stats.gpuIndexEnabled&&!stats.reason,catalogOnly:app.catalogOnly,
             embeddedSize:p.draft?.embedded?p.thumb?.size:0},{key:p.id,priority:5,oninfo:info=>{
             if(job.cancelled||!app.byId(p.id))return;
             if(info.cover){p.thumb=info.cover;app.board.indexProgress(p);}
@@ -188,7 +200,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           if(indexed.status==='rejected')throw indexed.reason;
           if(job.cancelled)throw cancelled();
           delete p.draft;delete p.processing;
-          const result=indexed.value;
+          const {timing,...result}=indexed.value;
           // Atomically publish the descriptor and remove its recovery record.
           // A failed transaction leaves a complete copy available next time.
           retry=journal||resume;
@@ -196,6 +208,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           journal=false;
           Object.assign(p,result,{pending:false});
           accepted++;project.count++;
+          addStats(stats,{...timing,store:stored});
           app.board.indexProgress(p);
           if(app.pendingFocus?.id===p.id){
             const {detail}=app.pendingFocus;
@@ -252,6 +265,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     // the results of a later import that finishes its layout first.
     time=seconds();
     app.lastImport={count:accepted,time,fps:accepted/time,cancelled:job.cancelled};
+    app.importReport=finishStats(stats,time,job.cancelled);
+    if(app.liveImport===stats)app.liveImport=null;
     app.survey.invalidate();app.imports.delete(id);app.showJobs();
     if(ready&&project===app.project){
       if(app.page==='detail')app.detail.film();

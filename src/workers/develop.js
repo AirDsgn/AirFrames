@@ -2,6 +2,8 @@ import {contact,orientedPreview} from '../engine/contact.js';
 import {referencedFile} from '../core/references.js';
 import {developViewport} from '../engine/viewport.js';
 import {createRenderer} from '../engine/render.js';
+import {indexDNG} from '../engine/index-dng.js';
+import {BayerCompute,uploadBayer} from '../engine/bayer.js';
 import {decode,readMetadata,embeddedPreview,rawCard,rawTypes,extension} from '../engine/decode.js';
 import {defaults} from '../core/settings.js';
 import {fullRect,sizeOf,fitSize} from '../engine/geometry.js';
@@ -17,6 +19,15 @@ import {contactTile} from '../engine/contact-sheet.js';
 
 let renderer, originalDirectory;
 const network=new NeuralEngine();
+const bayer=new BayerCompute();
+async function computeBayer(d,pixels,info,frame) {
+  try {return await uploadBayer(bayer,renderer.gpu,d,pixels,info,frame);}
+  catch(error) {
+    const reason=error.message?.length<=96?error.message:'Ошибка WebGPU';
+    bayer.stop(reason);
+    throw Error(reason);
+  }
+}
 const lru=new Map();
 const budget=192*1024**2;
 let retained=0;
@@ -47,11 +58,14 @@ function trim(keep=new Set()) {
   renderer?.gpu.trim();
   if(!keep.size) network.clearCache();
 }
+async function originalHandle(id) {
+  originalDirectory??=await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
+  return originalDirectory.getFileHandle(id);
+}
 async function original(data) {
   if(data.file) return data.file;
   if(data.folderId)return referencedFile(data.sourceHandle,data.sourcePath,data.meta?.size,data.sourceModified);
-  originalDirectory??=await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
-  return (await originalDirectory.getFileHandle(data.id)).getFile();
+  return (await originalHandle(data.id)).getFile();
 }
 async function prepare(data,level,signal) {
   const entry=lru.get(data.id)||{};
@@ -61,9 +75,13 @@ async function prepare(data,level,signal) {
     if(entry.board)retained+=entry.board.size;
   }
   if(!entry.source&&(!small||!entry.board)) {
-    const file=await original(data);
+    const stored=!data.file&&!data.folderId&&extension(data.name)==='dng'?await originalHandle(data.id):null;
+    const file=stored?await stored.getFile():await original(data);
     signal({phase:'decoding'});
     const source=await decode(file,data.name,{meta:data.meta,compact:true,board:small?proxyBound:0,
+      metrics:data.timing,stored,
+      reduce:small&&data.gpuIndex&&!renderer.gpu.software?(...args)=>indexDNG(renderer.gpu,...args):null,
+      compute:!small&&data.compute&&!renderer.gpu.software?computeBayer:null,
       upload:frame=>renderer.gpu.upload(frame)});
     if(data.meta?.previewOnly)delete source.meta.previewOnly;
     // A reduced indexing decode can serve the board only, never a loupe,
@@ -95,13 +113,19 @@ async function prepare(data,level,signal) {
   while(retained>budget&&lru.size>1) evict(lru.keys().next().value);
   return entry[level];
 }
-async function thumbnail(source,state,limit=proxyBound) {
+async function thumbnail(source,state,limit=proxyBound,originalBoard=false) {
   const {w,h}=sizeOf(source.meta,state.crop);
   const dims=fitSize(w,h,limit);
-  const {target}=await renderer.develop(source,state,{...dims,network});
+  // indexedProxy already applied sensor orientation and default framing.
+  // The shared scene is retained until both OPFS and the card are done.
+  const scene=originalBoard&&source.w===dims.w&&source.h===dims.h?source:null;
+  const {target}=await renderer.develop(source,state,{...dims,network,scene});
   try {
     const canvas=renderer.display(target);
-    return await canvas.convertToBlob({type:'image/webp',quality:.91});
+    // Opaque DNG cards only. A fast high-quality JPEG encodes and reopens
+    // faster than WebP. Metering and the edit graph use the float scene.
+    const dng=limit===proxyBound&&source.meta.format==='DNG';
+    return await canvas.convertToBlob(dng?{type:'image/jpeg',quality:.96}:{type:'image/webp',quality:.91});
   } finally {renderer.gpu.release(target);}
 }
 async function cardPreview(data,source){
@@ -116,6 +140,15 @@ async function cardPreview(data,source){
   return {thumb,tile:await contactTile(thumb),calibration};
 }
 async function indexFile(data,signal,check) {
+  const start=performance.now(),timing={};
+  const out=await indexSource(data,signal,check,timing);
+  const end=performance.now();
+  timing.linked=!!out.meta.previewOnly;
+  timing.renderer=renderer?.gpu.renderer;
+  timing.develop=Math.max(0,end-start-(timing.raw||0)-(timing.read||0));
+  return {...out,timing};
+}
+async function indexSource(data,signal,check,timing) {
   const {file,name}=data;
   const meta=await readMetadata(file);
   check();
@@ -162,7 +195,9 @@ async function indexFile(data,signal,check) {
   }
   check();
   renderer??=await createRenderer({lazy:true});
-  const src=await decode(file,name,{meta,compact:true,board:proxyBound,upload:frame=>{
+  const src=await decode(file,name,{meta,compact:true,board:proxyBound,metrics:timing,
+    reduce:data.gpuIndex&&!renderer.gpu.software?(...args)=>indexDNG(renderer.gpu,...args):null,
+    upload:frame=>{
     check();
     signal({phase:'rendering',meta:frame.meta});
     return renderer.gpu.upload(frame);
@@ -181,11 +216,18 @@ async function indexFile(data,signal,check) {
     check();
     const pixels=renderer.gpu.read(proxy);
     const lightMeter=measureLight({pixels,w:proxy.w,h:proxy.h},state,src.meta);
-    src.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy,pixels);
-    check();
     signal({phase:'rows',rows:proxy.h,height:proxy.h});
-    const thumb=await thumbnail(proxy,state);
-    return {meta:src.meta,state,lightMeter,thumb,tile:await contactTile(thumb)};
+    // The OPFS writer and the display encoder use independent buffers.
+    // Wait for both before cancellation / cleanup can remove a proxy.
+    const [saved,card]=await Promise.allSettled([
+      data.linked||data.noCache?null:writeProxy(data.id,renderer.gpu,proxy,pixels),
+      thumbnail(proxy,state,proxyBound,true).then(async thumb=>({thumb,tile:await contactTile(thumb)}))
+    ]);
+    check();
+    if(saved.status==='rejected')throw saved.reason;
+    if(card.status==='rejected')throw card.reason;
+    src.meta.proxy=saved.value;
+    return {meta:src.meta,state,lightMeter,...card.value};
   } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
 }
 async function work(kind,data,signal,check) {
@@ -199,11 +241,19 @@ async function work(kind,data,signal,check) {
     } finally {await network.dispose();}
   }
   if(kind==='release') {
+    bayer.release();
     trim(new Set(data.ids||[]));
     if(!data.ids?.length) await network.dispose();
     return {retained};
   }
   if(kind==='index')return await indexFile(data,signal,check);
+  if(kind==='sample'){
+    // The diagnostic must exercise real indexing without writing anything
+    // to the project, original store, linear cache or export directory.
+    const file=await original(data);
+    const {meta,state}=await indexFile({file,name:data.name,noCache:true,gpuIndex:data.gpuIndex},signal,check);
+    return {file,meta,state};
+  }
   if(kind==='meter'){
     // Old catalogs can reuse the ungraded 1.2 preview without a GPU or a
     // full decode. Linked folders have no such file: meter the original.
@@ -216,25 +266,37 @@ async function work(kind,data,signal,check) {
     const catalogKey=data.meta.previewOnly?meterKey(data.state,data.meta):null;
     renderer??=await createRenderer({lazy:true});
     try{
+      if(data.gpuIndex)data.timing={};
       const proxy=await prepare(data,'board',signal);
       check();
       const reading=measureLight({pixels:renderer.gpu.read(proxy),w:proxy.w,h:proxy.h},data.state,proxy.meta);
+      if(data.timing)signal({phase:'meter',gpuIndex:!!data.timing.gpuIndex,failed:!!data.timing.reason});
       if(catalogKey&&catalogKey!==reading.key)reading.catalogKey=catalogKey;
       return reading;
     }finally{evict(data.id);renderer.gpu.trim(16*1024**2);}
   }
   renderer??=await createRenderer({lazy:true});
   const gpu=renderer.gpu;
-  if(kind==='graphics')return true;
+  if(kind==='graphics')return {renderer:gpu.renderer};
   if(kind==='stats') return {...gpu.stats(),...renderer.stages.stats(),retained,items:lru.size,comparisonHits,pair:!!comparison};
   const {id,state:s}=data;
   if(kind==='export'||kind==='thumbnail') {
+    if(!data.compute)bayer.release();
+    const start=performance.now();
+    if(kind==='export')data.timing={renderer:gpu.renderer};
     const source=await prepare(data,kind==='export'?'source':'board',signal);
     try {
       if(kind==='thumbnail')return await cardPreview(data,source);
+      const ready=performance.now();
       const result=await renderExport(renderer,source,s,data.options,network,fraction=>signal({phase:'tiles',fraction}));
       const crc=data.options.archive?await crc32(result.blob):undefined;
-      return {...result,crc,stats:gpu.stats(),provider:network.provider,decoded:data.meta?.previewOnly?source.meta:null};
+      const timing=data.timing;
+      timing.web=!!result.renderPath?.startsWith('dng-light');
+      timing.develop=Math.max(0,performance.now()-start-(timing.raw||0)-(timing.read||0)-(result.encodeMs||0));
+      timing.encode=result.encodeMs||0;
+      timing.prepare=ready-start;
+      timing.peak=gpu.stats().peak+(timing.gpu?.staging||0);
+      return {...result,crc,timing,stats:gpu.stats(),provider:network.provider,decoded:data.meta?.previewOnly?source.meta:null};
     } finally {evict(id);network.clearCache();gpu.trim(24*1024**2);}
   }
   if(kind==='cover') {
@@ -306,6 +368,7 @@ async function discardLostContext() {
   if(!renderer?.gpu.gl.isContextLost())return false;
   trim();
   renderer.dispose();
+  bayer.stop();
   renderer=null;
   frameHistogram=null;
   retained=0;
@@ -330,7 +393,8 @@ async function perform(kind,payload,signal,check) {
       return value;
     } catch(error) {
       if(!await discardLostContext() || attempt || error.name==='AbortError' ||
-        !['render','cover','presets','pick','thumbnail','meter','stats'].includes(kind)) throw error;
+        !(['render','cover','presets','pick','thumbnail','meter','stats'].includes(kind)||
+          kind==='export'&&!payload.options.sink)) throw error;
     }
   }
 }

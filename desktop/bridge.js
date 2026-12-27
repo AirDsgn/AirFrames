@@ -38,7 +38,13 @@
       return {blob,encoder};
     }finally{finished=true;clearInterval(timer);}
   }
-  Object.defineProperty(window,'airDesktop',{value:Object.freeze({encode})});
+  async function hardware(){
+    const r=await call('hardware','local-hardware',null,AbortSignal.timeout(1500));
+    if(!r.ok)throw Error('Профиль процессора недоступен');
+    return r.json();
+  }
+  const edition='__AF_VARIANT__'==='intel155h'?'intel155h':'standard';
+  Object.defineProperty(window,'airDesktop',{value:Object.freeze({encode,hardware,edition})});
   // --window-check runs inside the actual WebView2 engine. Never touch a
   // user's catalog or request file permissions in this smoke test.
   async function checkPhoto(){
@@ -74,7 +80,12 @@
     if(!loaded)return;
     clearInterval(ready);
     if(check&&(!isSecureContext||!indexedDB||!document.title.includes(app)||!window.airDesktop?.encode))return;
-    if(check&&app==='AirFrames')await checkPhoto();
+    if(check&&app==='AirFrames'){
+      const hints=await hardware();
+      if(!(hints.threads>0)||hints.physicalMiB!==undefined&&
+         !(hints.physicalMiB>=hints.freeMiB&&hints.physicalMiB>0))return;
+      await checkPhoto();
+    }
     void call('ready','window-ready').catch(()=>{});
   },150);
 })(__ORIGIN__,__KEY__,__APP__,__CHECK__);

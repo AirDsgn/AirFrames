@@ -1,4 +1,5 @@
 import {$,$$,button,modal,bytes,escape} from './common.js';
+import {performancePanel} from './performance.js';
 import {restoreDialog} from './restore.js';
 export function preferences(app) {
   const p=app.prefs;
@@ -7,10 +8,12 @@ export function preferences(app) {
     '<div class="preferences"><h3>Полотно</h3>'+row('dots','Показывать сетку точек')+row('names','Подписи карточек')+row('cardTools','Панель отбора под фото')+row('wheelZoom','Масштабировать колесом без Ctrl')+
     '<label class="column speed">Скорость масштабирования<output>'+p.wheelSpeed+'%</output><input id="wheelSpeed" type="range" min="30" max="220" step="5" value="'+p.wheelSpeed+'"></label>'+
     '<hr><h3>Детальный режим</h3>'+row('filmstrip','Показывать ленту кадров')+
+    '<hr>'+button('performance','cpu','Производительность','secondary','',16)+
     '<hr><h3>Локальное хранилище</h3><p>Оригиналы, проекты и история находятся в этом профиле браузера. При очистке данных сайта они удалятся.</p><output id="usage"></output>'+
     button('restore-parts','file-archive','Собрать файлы из частей','secondary','',16)+'</div>',
     footer:button('close-dialog','check','Готово','primary')});
   $('[data-action="restore-parts"]',dialog).onclick=restoreDialog;
+  $('[data-action="performance"]',dialog).onclick=()=>performancePanel(app);
   for(const input of $$('[data-pref]',dialog)) input.onchange=()=>{
     p[input.dataset.pref]=input.checked;app.persistPrefs();
     if(app.project) {

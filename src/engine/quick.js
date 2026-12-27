@@ -32,15 +32,19 @@ export async function quickDNG(engine,source,s,options,{w,h,crop,focus,size},pro
   try{
     if(mono&&lattice)table=gpu.pass('lightTable',source,params,256,256);
     const program=lattice?(mono?'lightMono':'light'):'lightFractional';
+    // A different sensor (e.g. colour after mono) can leave a large
+    // pooled channel that the incoming float graph cannot reuse.
+    if(!scalar)gpu.trim(0);
     const linear=gpu.pass(program,table||source,params,W,H,scalar?'red':'float');
-    final=engine.resize(linear,w,h,sx/factor,sy/factor,0,0,!!options.sharp);
+    final=engine.resize(linear,w,h,sx/factor,sy/factor,0,0,false,0,0,!!options.sharp);
     const type='image/'+options.format;
-    const canvas=engine.display(final);
+    const canvas=engine.display(final,{screenSharp:!!options.sharp});
     if(gpu.gl.drawingBufferWidth!==w||gpu.gl.drawingBufferHeight!==h)return null;
+    const encoding=performance.now();
     const blob=await canvas.convertToBlob({type,quality:options.quality??.88});
     if(blob.type!==type||!blob.size||gpu.gl.isContextLost())return null;
     progress?.(1);
-    return {blob,w,h,focus,crop,renderPath:mono?'dng-light-mono':'dng-light-rgb'};
+    return {blob,w,h,focus,crop,encodeMs:performance.now()-encoding,renderPath:mono?'dng-light-mono':'dng-light-rgb'};
   }catch(error){
     // Memory pressure or missing WebGL canvas serialization: use the
     // bounded tiled path. Never replace RAW samples with an 8-bit preview.

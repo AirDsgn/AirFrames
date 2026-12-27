@@ -3,13 +3,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [main, feature/fast-dng-auto-light]
+    branches: [main, feature/ultra7-155h]
   workflow_dispatch:
     inputs:
       tag:
         description: "Новый тег релиза для выбранного коммита main"
         required: true
-        default: "v1.3.0"
+        default: "v1.4.0"
         type: string
 
 permissions:
@@ -18,19 +18,19 @@ permissions:
 concurrency:
   # A Windows-only UI check can run while a full preview waits for macOS.
   group: >-
-    release-${{ github.ref == 'refs/heads/feature/fast-dng-auto-light' &&
+    release-${{ github.ref == 'refs/heads/feature/ultra7-155h' &&
     (contains(github.event.head_commit.message, '[desktop-check]') && 'preview-webview' || 'preview-dng') ||
-    github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.3.0' }}
+    github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.4.0' }}
   # A queued preview of an older revision must not block its own fix.
   # Release tags and main builds keep their original serialized behavior.
-  cancel-in-progress: ${{ github.ref == 'refs/heads/feature/fast-dng-auto-light' && contains(github.event.head_commit.message, '[build]') }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/feature/ultra7-155h' && contains(github.event.head_commit.message, '[build]') }}
 
 jobs:
   build:
     if: >-
       github.ref_type == 'tag' ||
       (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
-      (github.ref == 'refs/heads/feature/fast-dng-auto-light' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
+      (github.ref == 'refs/heads/feature/ultra7-155h' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')))
     name: Web / Localhost · ${{ matrix.os == 'darwin-cross' && 'macOS Universal (Linux)' || matrix.os }}
     runs-on: ${{ matrix.os == 'darwin-cross' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
@@ -41,7 +41,7 @@ jobs:
           - windows-latest
           # Opt-in for this preview only when hosted Macs are unavailable.
           # Tags, main, manual runs and normal previews require a native Mac.
-          - "${{ github.ref == 'refs/heads/feature/fast-dng-auto-light' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
+          - "${{ github.ref == 'refs/heads/feature/ultra7-155h' && contains(github.event.head_commit.message, '[cross-mac]') && 'darwin-cross' || 'macos-latest' }}"
           - ubuntu-latest
     env:
       PYTHONUTF8: "1"
@@ -91,6 +91,7 @@ jobs:
           python -m pip install --disable-pip-version-check "pillow>=11,<14"
           node tests/metadata.mjs --large
           node tests/auto_light.mjs
+          node tests/acceleration.mjs
           python tests/metadata_inputs.py build/checks/headers
           python tests/field_workflow.py build/checks/field
           python tests/quick_light.py build/checks/light
@@ -115,10 +116,10 @@ jobs:
           python tests/rename.py --desktop
           python tests/about.py --desktop
       - name: Get the previous standalone catalog implementation for the preview migration check
-        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/feature/fast-dng-auto-light'
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/feature/ultra7-155h'
         uses: actions/checkout@v6
         with:
-          ref: 35abf597ba252eec8aebec18caa4ede73ee02ef8
+          ref: b52977d2d9e2f72c0331610005963caa31ecc96c
           path: build/baseline
           persist-credentials: false
       - name: Read exported EXIF independently and validate the reconstruction packages
@@ -129,6 +130,7 @@ jobs:
           python -m pip install --disable-pip-version-check numpy tifffile imagecodecs jsonschema
           python tests/field_math.py
           python tests/dng_parity.py
+          python tests/gpu_dng.py
           npm install --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/reader" exiftool-vendored.pl@13.69.0
           export PATH="$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin:$PATH"
           chmod +x "$RUNNER_TEMP/reader/node_modules/exiftool-vendored.pl/bin/exiftool"
@@ -156,7 +158,7 @@ jobs:
           node tests/mono_plane.mjs "$RUNNER_TEMP/checks/web/mono"
           python tests/volumes.py
           previous=()
-          if [[ "$GITHUB_REF" == refs/heads/feature/fast-dng-auto-light ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/feature/ultra7-155h ]]; then
             python build/baseline/standalone/build.py --esbuild "$GITHUB_WORKSPACE/standalone/node_modules/.bin/esbuild" --output "$RUNNER_TEMP/previous.html"
             previous=(--previous "$RUNNER_TEMP/previous.html")
           fi
@@ -173,9 +175,9 @@ jobs:
     if: >-
       github.ref_type == 'tag' ||
       (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))) ||
-      (github.ref == 'refs/heads/feature/fast-dng-auto-light' && (github.event_name == 'workflow_dispatch' ||
+      (github.ref == 'refs/heads/feature/ultra7-155h' && (github.event_name == 'workflow_dispatch' ||
         contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[desktop-check]')))
-    name: Desktop · Windows x64 + ARM64
+    name: Desktop · Windows x64 + Intel 155H + ARM64
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -212,11 +214,14 @@ jobs:
           exe = Path("dist/desktop-windows-amd64/AirFrames.exe").resolve()
           for command in ["--window-check", "--benchmark"]:
               subprocess.run([exe, command], check=True, timeout=120)
+          intel = Path("dist/desktop-intel155h-windows-amd64/AirFrames.exe").resolve()
+          for command in ["--check", "--window-check"]:
+              subprocess.run([intel, command], check=True, timeout=120)
       - name: Check the field UI, corrected time, private and public exports in the actual WebView2 window
         timeout-minutes: 8
         run: |
           python -m pip install --disable-pip-version-check "playwright==1.62.0" "pillow>=11,<14"
-          python tests/webview_field.py dist/desktop-windows-amd64/AirFrames.exe build/checks/webview
+          python tests/webview_field.py dist/desktop-intel155h-windows-amd64/AirFrames.exe build/checks/webview
       - name: Keep the WebView2 screenshots of the synthetic test project
         uses: actions/upload-artifact@v6
         if: always()
@@ -232,11 +237,18 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-intel155h
+          path: dist/release/AirFrames-Intel-Core-Ultra-7-155H-Exclusive.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   verify-arm64:
     # Run the exact archives produced by the x64 build jobs on ARM machines.
     # The optional check has no release permissions and never publishes.
-    if: github.ref == 'refs/heads/feature/fast-dng-auto-light' && contains(github.event.head_commit.message, '[arm-check]')
+    if: github.ref == 'refs/heads/feature/ultra7-155h' && contains(github.event.head_commit.message, '[arm-check]')
     needs: [build, build-desktop]
     name: Run packaged ARM64 apps · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -308,7 +320,7 @@ jobs:
       contents: write
     if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')))
     env:
-      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.3.0' }}
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.4.0' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -334,7 +346,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          files=(AirFrames-Windows-Desktop.zip AirFrames-Windows-Desktop-ARM64.zip AirFrames-Windows.zip AirFrames-Windows-ARM64.zip AirFrames-macOS.zip AirFrames-Linux.tar.gz AirFrames-Linux-ARM64.tar.gz AirFrames.html)
+          files=(AirFrames-Windows-Desktop.zip AirFrames-Windows-Desktop-ARM64.zip AirFrames-Windows.zip AirFrames-Windows-ARM64.zip AirFrames-macOS.zip AirFrames-Linux.tar.gz AirFrames-Linux-ARM64.tar.gz AirFrames.html AirFrames-Intel-Core-Ultra-7-155H-Exclusive.zip)
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
@@ -343,19 +355,17 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          name: AirFrames ${{ env.RELEASE_TAG }}
+          name: AirFrames ${{ env.RELEASE_TAG }} · Intel Core Ultra 7 155H Exclusive Edition
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            **AirFrames 1.3.0** ускоряет импорт DNG и «Быстрый экспорт для веба» при коррекции света.
+            **Для ноутбука с Core Ultra 7 155H и Intel Arc** скачайте [AirFrames-Intel-Core-Ultra-7-155H-Exclusive.zip](https://github.com/AirDsgn/AirFrames/releases/download/${{ env.RELEASE_TAG }}/AirFrames-Intel-Core-Ultra-7-155H-Exclusive.zip). Распакуйте архив полностью, закройте прежнюю версию и откройте AirFrames.exe в папке AirFrames Desktop.
 
-            - Выделите снимки и нажмите **Автокорректировка** над полотном или в разделе **Проявка → Свет**. Для каждого кадра отдельно подбираются экспозиция, света, тени, белые и чёрные. Контраст и остальные правки сохраняются. Одно нажатие Ctrl+Z отменяет всю серию.
-            - При импорте видны скорость и оставшееся время. Снимки из прежних каталогов можно обрабатывать без повторного импорта.
-            - Быстрый JPEG и WebP по-прежнему используют данные исходного RAW и выбранные параметры EXIF.
+            - Для совместимых DNG добавлены обработка данных сенсора в WebGL2 при импорте и восстановление цвета в WebGPU при экспорте. Обработка идёт из оригинала в 16-битной точности, сохраняются настройки света и EXIF.
+            - Версия 155H учитывает доступную память Windows и время обработки кадров. В длинных сериях она адаптирует нагрузку без повторного экспорта. Монохромные DNG обрабатываются отдельно.
+            - Выберите DNG и нажмите значок процессора вверху или откройте **Настройки → Производительность → Проверить кадр**. Пробные JPEG остаются в памяти. Режим «Авто» учитывает скорость и совпадение результатов. Доступен вариант «Совместимость».
 
-            На тестовом стенде с программной графикой импорт 189 DNG занял 1 мин 10 с вместо 4 мин 43 с. Экспорт 175 JPEG после правок в разделе «Свет» занял 5 мин 46 с вместо 15 мин 37 с. Все 175 JPEG побайтно совпали с выводом 1.2.0. Скорость на вашем устройстве зависит от камеры, процессора, GPU и диска.
-
-            [Условия и результаты замеров](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/docs/DNG_PERFORMANCE.md)
+            [Работа на Intel Arc, инструкция и проверка качества](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/docs/INTEL_155H.md)
 
             Выберите архив для своей системы и распакуйте его полностью.
             **Windows Desktop** откроется в отдельном окне WebView2. Распакуйте приложение вместе с ffmpeg.exe.
@@ -366,6 +376,7 @@ jobs:
             [Синхронизация камер, GPX и пакеты для 3D](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/docs/FIELD_GUIDE.md)
             [Инструкция по запуску](https://github.com/AirDsgn/AirFrames/blob/${{ github.sha }}/QUICKSTART.md)
           files: |
+            packages/AirFrames-Intel-Core-Ultra-7-155H-Exclusive.zip
             packages/AirFrames-Windows-Desktop.zip
             packages/AirFrames-Windows-Desktop-ARM64.zip
             packages/AirFrames-Windows.zip

@@ -221,11 +221,15 @@ export class Renderer {
     const bytes=new Uint8ClampedArray(pixels.buffer,pixels.byteOffset,pixels.byteLength);
     return createImageBitmap(new ImageData(bytes,target.w,target.h),{colorSpaceConversion:'none'});
   }
-  display(source,{compare=source,split=0,w=source.w,h=source.h,warnings=0}={}) {
+  display(source,{compare=source,split=0,w=source.w,h=source.h,warnings=0,screenSharp=false}={}) {
     const gpu=this.gpu;
     if(gpu.canvas.width!==w) gpu.canvas.width=w;
     if(gpu.canvas.height!==h) gpu.canvas.height=h;
-    gpu.draw('output',null,{src:source,original:compare||source,split,flip:true,warnings,encode:true,oneToOne:w===source.w&&h===source.h});
+    // The quick exporter is always 1:1 here. Encode the sharpened texel
+    // directly to the display buffer, skipping an entire float round trip.
+    if(screenSharp)gpu.draw(source.format==='red'?'screenSharpMono':'screenSharp',null,
+      {src:source,sharp:[.32,.88,.32,.06]});
+    else gpu.draw('output',null,{src:source,original:compare||source,split,flip:true,warnings,encode:true,oneToOne:w===source.w&&h===source.h});
     gpu.check();
     return gpu.canvas;
   }
@@ -274,17 +278,17 @@ export class Renderer {
       return across?[position,.5]:[.5,position];
     }finally{gpu.release(t);gpu.release(line);gpu.release(score);}
   }
-  convolve(t,vertical,n,scale,origin,offset){
+  convolve(t,vertical,n,scale,origin,offset,keepScalar=false){
     const {gpu}=this;
     const table=lanczosTable(n,scale,origin,Math.round(origin*scale-offset));
     const kernels=gpu.texture(table.w,table.h,'float',table.pixels);
     const mono=t.format==='red';
     try{return gpu.pass(mono?'lanczosMono':'lanczos',t,{vertical,kernels},
-      vertical?t.w:n,vertical?n:t.h,mono&&!vertical?'red':'float');}
+      vertical?t.w:n,vertical?n:t.h,mono&&(!vertical||keepScalar)?'red':'float');}
     finally{gpu.destroy(kernels);}
   }
   // The caller transfers ownership of the native-resolution tile here.
-  resize(t,w,h,scaleX,scaleY,dx,dy,screenSharp,ox=0,oy=0) {
+  resize(t,w,h,scaleX,scaleY,dx,dy,screenSharp,ox=0,oy=0,keepScalar=false) {
     const gpu=this.gpu;
     const replace=next=>{gpu.release(t);t=next;};
     try {
@@ -295,7 +299,7 @@ export class Renderer {
       if(t.w!==w||Math.abs(scaleX-1)>.000001||Math.abs(dx)>.000001)
         replace(this.convolve(t,false,w,scaleX,ox,dx));
       if(t.format==='red'||t.h!==h||Math.abs(scaleY-1)>.000001||Math.abs(dy)>.000001)
-        replace(this.convolve(t,true,h,scaleY,oy,dy));
+        replace(this.convolve(t,true,h,scaleY,oy,dy,keepScalar));
       if(screenSharp) replace(gpu.pass('sharpen',t,{sharp:[.32,.88,.32,.06]}));
       return t;
     } catch(error) {gpu.release(t);throw error;}

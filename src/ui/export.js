@@ -1,4 +1,5 @@
 import {encodeSequence} from '../engine/sequence.js';
+import {refreshHardware,planBatch,startStats,addStats,finishStats,checkPressure,batchRouter} from '../core/acceleration.js';
 import {$,$$,button,icon,modal,popup,closeDialog,closePopup,notify,plural,duration,run} from './common.js';
 import {WorkerPool,batchParallelism,photoInput} from '../core/pool.js';
 import {lightOnly} from '../core/settings.js';
@@ -129,7 +130,7 @@ export class Exporter {
     if(!items.length)throw new Error('Выберите фотографии для экспорта');
     const title=items.length===1?photoStem(items[0]):this.app.project.name;
     this.choosing=true;
-    let folder=handle;
+    let folder=handle,profile;
     const existing=new Set();
     try {
       if(useFolder&&!folder) {
@@ -140,6 +141,7 @@ export class Exporter {
         }
       }
       if(folder)for await(const name of folder.keys())existing.add(nameKey(name));
+      profile=await refreshHardware(this.app);
     } finally {this.choosing=false;}
     const movie=settings.format==='mp4';
     const frames=movie?new Array(items.length):null;
@@ -151,8 +153,14 @@ export class Exporter {
     // its progress callback on the exporter would pin them after cancel.
     const parts=new Map();
     const web=['exact','long'].includes(settings.mode)&&['jpeg','webp'].includes(settings.format);
-    const count=batchParallelism(items,p=>web&&p.meta?.format==='DNG'&&p.meta.raw&&!p.meta.previewOnly&&
-      p.meta.width*p.meta.height<=(p.meta.rawChannels===1||navigator.deviceMemory>=12?28:18)*1e6&&lightOnly(p.state,p.meta));
+    const compact=p=>web&&p.meta?.format==='DNG'&&p.meta.raw&&!p.meta.previewOnly&&lightOnly(p.state,p.meta);
+    const normal=batchParallelism(items,p=>compact(p)&&p.meta.width*p.meta.height<=
+      (p.meta.rawChannels===1||navigator.deviceMemory>=12?28:18)*1e6);
+    const mp=items.reduce((m,p)=>Math.max(m,(p.meta?.width||0)*(p.meta?.height||0)/1e6),0);
+    const plan=planBatch(profile,'export',items.length,normal,mp,items.every(compact),this.app.imports.size>0);
+    const {count}=plan,stats=startStats(plan);
+    this.app.liveExport=stats;
+    const router=batchRouter(stats,profile,this.app.prefs.dngCalibration);
     this.pool=new WorkerPool(count,'Экспорт');
     this.app.headerState();
     const start=performance.now();
@@ -170,16 +178,19 @@ export class Exporter {
     let next=0;
     const process=async()=>{
       while(!this.cancelled&&next<items.length) {
+        await checkPressure(stats,this.pool);
+        if(this.cancelled||next>=items.length)break;
         const i=next++,input=items[i];
         if(!movie&&(policy.exif||policy.json))await completeExportInput(input,this.pool,signal);
         signal.throwIfAborted();
         const rendering=movie?{mode:'long',format:'jpeg',quality:.98,sharp:false,metadata:{exif:false}}:
           {...settings,metadata:policy,capture:atExport(input,context,policy)};
-        const render=sink=>this.pool.run('export',{...input,options:{...rendering,sink,archive:!!archive}},
+        const compute=!movie&&router.request(input.meta);
+        const render=sink=>this.pool.run('export',{...input,compute,options:{...rendering,sink,archive:!!archive}},
           {transfer:sink?[sink]:[],oninfo:info=>{
             if(info.phase==='tiles') {parts.set(i,.94*info.fraction);update();}
           }});
-        let res;
+        let res,write=0;
         if(folder&&settings.format==='tiff'){
           const stored=await writeNew(folder,names[i],existing,signal,async out=>{
             const {readable,writable}=new TransformStream();
@@ -197,16 +208,20 @@ export class Exporter {
         }else{
           res=await render();
           signal.throwIfAborted();
+          const saving=performance.now();
           if(movie)frames[i]=res.blob;
           else if(folder){
             const stored=await writeNew(folder,names[i],existing,signal,out=>res.blob.stream().pipeTo(out,{signal}));
             names[i]=stored.name;
           } else if(archive)archive.add(names[i],res.blob,res.crc,i);
           else download(names[i],res.blob);
+          write=performance.now()-saving;
         }
+        router.observe(input.meta,compute,res.timing);
         if(res.decoded)input.meta=res.decoded;
+        addStats(stats,{...res.timing,write});
         results[i]={name:names[i],width:res.w,height:res.h,size:res.size,crop:res.crop,focus:res.focus,
-          renderPath:res.renderPath||'tiles',gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
+          renderPath:res.renderPath||'tiles',timing:res.timing,gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
         this.completed++;parts.delete(i);update();
       }
     };
@@ -243,6 +258,7 @@ export class Exporter {
       if(archive) download(titleStem(title)+(items.length===1||settings.mode==='full'?'':' — Web')+'.zip',await archive.finalize());
       const time=(performance.now()-start)/1000;
       this.last={time,fps:this.total/time,results,settings,video};
+      this.app.exportReport=finishStats(stats,time,false);
       if(movie)notify('MP4 готов · '+video.encoder+' · '+duration(time),'success',6500);
       else notify('Экспортировано '+plural(this.completed)+' за '+duration(time)+' · '+this.last.fps.toFixed(2)+' фото/с','success',6500);
       return this.last;
@@ -252,6 +268,8 @@ export class Exporter {
       await Promise.allSettled(jobs);
       if(!this.cancelled) throw err;
     } finally {
+      if(this.last?.results!==results)this.app.exportReport=finishStats(stats,(performance.now()-start)/1000,true);
+      if(this.app.liveExport===stats)this.app.liveExport=null;
       if(this.cancelled) notify('Экспорт остановлен'+(folder?' · записано '+plural(this.completed):''));
       this.cancelled=true;
       this.pool.close();this.pool=null;this.controller=null;this.busy=false;this.job=null;

@@ -16,6 +16,7 @@ def documents(*, windows=False):
         return (path.name.casefold(), path.name) if windows else path.name
 
     for name in ("LICENSE", "THIRD_PARTY.md","QUICKSTART.md","tools/join_volumes.py",
+                 "docs/INTEL_155H.md","docs/screenshots/performance.png",
                  "docs/FIELD_GUIDE.md","docs/METADATA.md","docs/schema/airframes-1.schema.json",
                  "docs/examples/metadata.json","docs/examples/cameras.json","docs/examples/groups.json",
                  "docs/examples/track.gpx"):
@@ -27,8 +28,9 @@ def documents(*, windows=False):
             yield "licenses/"+p.name,p,False
     # LibRaw CDDL source and wrapper travel with every platform release.
     for p in sorted((ROOT/"wasm/src").iterdir(), key=order):
-        if p.name in ("libraw.tar.gz","decoder.cpp","file_stream.hpp","build.sh"):
+        if p.name in ("libraw.tar.gz","decoder.cpp","file_stream.hpp","dng_ahd.hpp","dng_stream.hpp","dng_plane.hpp","build.sh"):
             yield "wasm/src/"+p.name,p,False
+    yield "src/engine/bayer-kernel.js",ROOT/"src/engine/bayer-kernel.js",False
 
 def verify_name(name, seen, path):
     if (name.startswith("/") or "\\" in name or ".." in name.split("/") or name in seen

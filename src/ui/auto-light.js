@@ -1,4 +1,5 @@
 import {WorkerPool,parallelism,photoInput} from '../core/pool.js';
+import {refreshHardware,meterPlan,startStats,checkPressure} from '../core/acceleration.js';
 import {autoKeys,autoLight,meterKey,validMeter} from '../engine/light.js';
 import {notify,plural,duration,explain} from './common.js';
 
@@ -19,18 +20,28 @@ export async function correctLight(app){
   const job={id:crypto.randomUUID(),title:label,total:items.length,done:cached,progress:cached/items.length,
     note:'Измерение яркости',cancelled:false};
   const errors=[];
+  let measuredOnGPU=0;
   if(pending.length){
-    const pool=new WorkerPool(Math.min(parallelism,2),'Измерение света');
+    // Claim the job synchronously, including during the native RAM probe.
+    // A fully metered selection never starts a worker or probes hardware.
+    let pool,stats;
     app.autoJob=job;
     app.imports.set(job.id,job);
-    job.cancel=()=>{job.cancelled=true;pool.close();};
+    job.cancel=()=>{job.cancelled=true;pool?.close();};
     app.headerState();app.showJobs();
     let next=0;
     const measure=async()=>{
       while(!job.cancelled&&next<pending.length){
+        await checkPressure(stats,pool);
+        if(job.cancelled||next>=pending.length)break;
         const item=pending[next++];
         try{
-          const m=await pool.run('meter',{...photoInput(item.photo),state:item.state,meta:item.meta});
+          const input={...photoInput(item.photo),state:item.state,meta:item.meta,gpuIndex:stats.gpuIndexEnabled};
+          const m=await pool.run('meter',input,{oninfo:info=>{
+            if(info.phase!=='meter')return;
+            if(info.gpuIndex)measuredOnGPU++;
+            if(info.failed)stats.gpuIndexEnabled=false;
+          }});
           if(job.cancelled)return;
           if(!validMeter(m,item.key))throw Error('Изменилась геометрия или калибровка кадра');
           item.reading=m;
@@ -43,9 +54,14 @@ export async function correctLight(app){
       }
     };
     try{
-      await Promise.all(Array.from({length:Math.min(pool.count,pending.length)},measure));
+      const profile=await refreshHardware(app);
+      if(!job.cancelled){
+        stats=startStats(meterPlan(profile,pending,Math.min(parallelism,2),app.imports.size>1));
+        pool=new WorkerPool(stats.count,'Измерение света');
+        await Promise.all(Array.from({length:pool.count},measure));
+      }
     }finally{
-      pool.close();
+      pool?.close();
       app.imports.delete(job.id);app.autoJob=null;
       app.headerState();app.showJobs();app.runThumbnails();
     }
@@ -71,10 +87,11 @@ export async function correctLight(app){
   if(readings.length)app.storePhotos(readings);
   if(changes.length)app.applyChanges(changes,label);
   const time=performance.now()-start;
-  app.lastAutoLight={count:items.length,cached,changed:changes.length,skipped,time};
+  app.lastAutoLight={count:items.length,cached,changed:changes.length,skipped,time,measuredOnGPU};
   const result=changes.length?label+' · '+plural(changes.length)+' · '+elapsed(time):
     skipped===items.length?'Не удалось скорректировать выбранные кадры':'Свет уже настроен';
-  notify(result+(skipped?' · пропущено '+skipped:'')+(errors.length?' · '+errors[0]:''),
+  const gpu=measuredOnGPU?' · замер на GPU ('+measuredOnGPU+')':'';
+  notify(result+gpu+(skipped?' · пропущено '+skipped:'')+(errors.length?' · '+errors[0]:''),
     skipped?'info':'success',skipped?6400:3000);
   return app.lastAutoLight;
 }

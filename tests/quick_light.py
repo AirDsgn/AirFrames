@@ -76,6 +76,8 @@ def check(p,out,quick=False,standalone=False):
     report=p.evaluate('window.reportWhenHidden')
     assert report and report['count']==3 and report['time']>0 and report['fps']>0,report
     assert p.evaluate('af.lastImport')==report
+    assert p.evaluate('af.photos.slice(0,2).every(x=>x.thumb.type==="image/jpeg")')
+    assert p.evaluate('af.photos[2].thumb.type==="image/webp"')
     assert p.evaluate('af.photos.every(x=>x.lightMeter.ev.length===9&&x.lightMeter.key==="full")')
     assert p.evaluate("""async()=>{
         for(const [i,x] of af.photos.entries()){
@@ -165,7 +167,60 @@ def check(p,out,quick=False,standalone=False):
                 assert not slow.startswith('dng-light-')
                 reference=Image.open(BytesIO(b64decode(encoded)))
                 assert reference.convert('RGB').tobytes()==image.convert('RGB').tobytes()
+    # Check the real diagnostic even in offline HTML and in WebView2.
+    # A read-only export test must never change the slider / crop history.
+    p.evaluate("()=>{af.select([af.photos[0].id]);window.beforeProbe=JSON.stringify(af.photos.map(x=>x.state))}")
+    p.evaluate("af.action('performance')")
+    ready(p,"document.getElementById('dngEngine')?.disabled===false")
+    assert p.locator('#speedData').count()==1 and p.evaluate("af.exportReport.frames===2")
+    direct=p.evaluate('af.exportReport.direct')
+    assert direct in (0,1,2) and (not standalone or direct==0)
+    if p.evaluate("window.airDesktop?.edition==='intel155h'"):
+        assert p.locator('#dialog').get_by_text('155H Exclusive Edition').count()==1
+        assert p.locator('#speedCard').get_by_text('свободно',exact=False).count()==1
+    p.locator('#dialog').screenshot(path=out/'performance.png',animations='disabled')
+    # At laptop display scales the docked footer must not obscure the
+    # diagnostic buttons. Check both the compact and split layouts.
+    viewport=p.viewport_size
+    if viewport:
+        try:
+            for width,height in [(1366,768),(1200,644)]:
+                p.set_viewport_size({'width':width,'height':height})
+                ready(p,f'innerWidth==={width}&&innerHeight==={height}',10)
+                assert p.evaluate("""()=>{
+                    const panel=document.querySelector('#dialog .modal-content');
+                    const bounds=panel.getBoundingClientRect();
+                    const buttons=document.querySelector('.speed-test-actions').getBoundingClientRect();
+                    return panel.scrollWidth<=panel.clientWidth&&buttons.top>=bounds.top&&
+                      buttons.bottom+4<=bounds.bottom&&buttons.right<=bounds.right;
+                }""")
+        finally:
+            p.set_viewport_size(viewport)
+    p.locator('#speedDetails').click()
+    assert p.locator('#speedDetails').get_attribute('aria-expanded')=='true'
+    p.locator('#dngEngine').select_option('compatible')
+    assert p.evaluate("af.prefs.dngEngine==='compatible'")
+    p.locator('#dngEngine').select_option('auto')
+    p.locator('[data-action="test-selected"]').click()
+    ready(p,"document.querySelector('#speedResult p')?.textContent.includes('Монохромный')",90)
+    assert p.evaluate("JSON.stringify(af.photos.map(x=>x.state))===beforeProbe&&af.prefs.dngEngine==='auto'")
+    p.keyboard.press('Escape')
+    ready(p,"!document.getElementById('dialog').open")
+    print('PASS performance panel, DNG probe, no catalog mutation, direct reads',direct,flush=True)
     if not quick:
+        # A user can cancel immediately, even during the memory query.
+        assert p.evaluate("""async()=>{
+            const x=af.photos[2];
+            af.select([x.id]);
+            delete x.lightMeter;
+            const before=JSON.stringify(x.state);
+            const task=af.action('auto-light');
+            const job=af.autoJob;
+            if(!job)return false;
+            job.cancel();
+            await task;
+            return !af.autoJob&&!af.imports.has(job.id)&&!x.lightMeter&&JSON.stringify(x.state)===before;
+        }""")
         # The first click remeasures an old display-referred source. A
         # manual edit made in flight wins, even with a different selection.
         assert p.evaluate("""async()=>{

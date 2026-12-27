@@ -20,6 +20,7 @@ import {attachSources} from './core/references.js';
 import {ingest,recoverImports} from './ui/ingest.js';
 import {correctLight} from './ui/auto-light.js';
 import {settingsDialog} from './ui/copy.js';
+import {performancePanel,speedButton} from './ui/performance.js';
 import {help,preferences} from './ui/preferences.js';
 import {cloud} from './ui/cloud.js';
 
@@ -108,7 +109,9 @@ class AirFrames {
   canDevelop(){
     // Standalone may retry the same GPU engine in a document context.
     // Only a capability failure, after that retry, enables catalog mode.
-    return this.graphics??=preview.run('graphics',{}).catch(error=>{
+    return this.graphics??=preview.run('graphics',{}).then(result=>{
+      this.glRenderer=result.renderer;return true;
+    }).catch(error=>{
       if(error.name==='WebGLUnavailable')return false;
       this.graphics=null;
       throw error;
@@ -182,7 +185,7 @@ class AirFrames {
     const family=detail?'':'<button type="button" data-action="home" class="board-brand" aria-label="AirFrames · Мои проекты">'+brand+'</button>';
     $('#top').innerHTML=family+'<div class="row breadcrumbs">'+home+icon('chevron-right',15,'path-sep')+name+'</div>'+
       '<div id="saved" role="status" tabindex="0">'+cloud+'<span class="save-tooltip" role="tooltip"></span></div>'+
-      '<span class="grow"></span><div class="row history">'+button('undo','undo-2','Отменить · Ctrl Z')+button('redo','redo-2','Повторить · Ctrl Shift Z')+'</div>'+
+      '<span class="grow"></span>'+speedButton()+'<div class="row history">'+button('undo','undo-2','Отменить · Ctrl Z')+button('redo','redo-2','Повторить · Ctrl Shift Z')+'</div>'+
       '<div class="row transfer">'+separator+button('copy','copy','Копировать настройки · Ctrl C')+button('paste','clipboard-paste','Применить настройки · Ctrl V')+'</div>'+
       '<div class="row top-actions">'+button('import-menu','image-plus','Добавить','quiet import-menu','data-hint="Добавить фото или папку"')+
       (this.catalogOnly?button('full-export','download','Экспорт JSON','primary','id="fullExport" data-hint="Экспорт метаданных · Ctrl E"',16):
@@ -702,6 +705,7 @@ class AirFrames {
         if(window.showDirectoryPicker)return this.scanInputs(pickFolder);
         return $('#directory').click();
       case 'import-xmp':return $('#presetsInput').click();
+      case 'performance':return performancePanel(this);
       case 'settings':return preferences(this);
       case 'help':return help();
       case 'stop-import':{const job=this.imports.get(target.dataset.import);if(job){job.cancelled=true;job.cancel?.();}return;}
@@ -729,7 +733,7 @@ class AirFrames {
           (this.catalogOnly?'':item('copy','copy','Копировать настройки')+(this.prefs.clipboard?item('paste','clipboard-paste','Применить настройки'):'')+
           item('reset','rotate-ccw','Сбросить проявку')+'<hr>'):'')+
         item('rename','pencil','Переименовать')+'<hr>'+this.survey.menu()+'<hr>'+
-        item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
+        item('performance','cpu','Производительность')+item('settings','settings','Настройки')+item('help','circle-question-mark','Справка и клавиши')+
         '<hr>'+item('home','layout-dashboard','Мои проекты'));
       case 'rename':return this.home.rename(this.project);
       case 'import-menu':return popup(target,item('add-files','image-plus','Добавить фотографии','Ctrl O')+

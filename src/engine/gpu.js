@@ -1,6 +1,7 @@
 import {I} from './math.js';
+import {isSoftware} from '../core/acceleration.js';
 
-const shaderNames=['triangle','common','ingest','raster','tone','pyramid','local','tensor','coherence','guided','denoise','network','color','basic','sharpen','finish','halve','lanczos','viewport','output','saliency','window','light'];
+const shaderNames=['triangle','common','ingest','raster','tone','pyramid','local','tensor','coherence','guided','denoise','network','color','basic','sharpen','finish','halve','lanczos','viewport','output','saliency','window','light','index'];
 // The texture format and the transfer function are constant over a draw.
 // Specialize the common paths so unused ICC lookups and nonlinear branches
 // are eliminated by the shader compiler, even on software GL drivers.
@@ -16,6 +17,8 @@ const variants={
   lightFractional:['INTEGER_INPUT','FRACTIONAL'],
   lightTable:['LIGHT_TABLE'],
   lightMono:['LIGHT_MONO'],
+  screenSharp:['SCREEN_SHARP'],
+  screenSharpMono:['SCREEN_SHARP','MONO_INPUT'],
   lanczosMono:['MONO_INPUT']
 };
 let sources;
@@ -40,7 +43,7 @@ export class GPU {
     this.linear=!!gl.getExtension('OES_texture_float_linear');
     const ext=gl.getExtension('WEBGL_debug_renderer_info');
     this.renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
-    this.software=/swiftshader|llvmpipe|software|microsoft basic render/i.test(this.renderer);
+    this.software=isSoftware(this.renderer);
     this.maxSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     this.programs={};
     this.pool=[];
@@ -66,7 +69,7 @@ export class GPU {
       const defines=variants[name]||[];
       const header='#version 300 es\n'+(this.linear?'':'#define MANUAL_LINEAR\n')+
         defines.map(k=>'#define '+k+'\n').join('');
-      const file=name.startsWith('light')?'light':name==='lanczosMono'?'lanczos':defines.length?'ingest':name;
+      const file=name.startsWith('screenSharp')?'sharpen':name.startsWith('light')?'light':name==='lanczosMono'?'lanczos':defines.length?'ingest':name;
       const source=files[file].replace(/#include <(area|tone|color|sample)>/g,(_,key)=>files[key]);
       const fragment=this.compile(gl.FRAGMENT_SHADER,header+files.common+'\n#line 1\n'+source,name);
       const program=gl.createProgram();

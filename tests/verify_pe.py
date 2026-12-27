@@ -6,8 +6,10 @@ from xml.etree import ElementTree as ET
 
 def inspect(out,desktop=False):
     result={}
-    for arch,machine in [('amd64',0x8664),('arm64',0xaa64)]:
-        path=out/(('desktop-' if desktop else '')+'windows-'+arch)/'AirFrames.exe'
+    targets=[('amd64',0x8664,'windows-amd64'),('arm64',0xaa64,'windows-arm64')]
+    if desktop:targets.append(('intel155h',0x8664,'intel155h-windows-amd64'))
+    for arch,machine,folder in targets:
+        path=out/(('desktop-' if desktop else '')+folder)/'AirFrames.exe'
         obj=pefile.PE(str(path),fast_load=True)
         obj.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY[k] for k in ('IMAGE_DIRECTORY_ENTRY_RESOURCE','IMAGE_DIRECTORY_ENTRY_IMPORT')])
         assert obj.FILE_HEADER.Machine==machine
@@ -25,7 +27,7 @@ def inspect(out,desktop=False):
         requested=asm.find('.//{*}requestedExecutionLevel').attrib
         assert requested=={'level':'asInvoker','uiAccess':'false'}
         assert 'permonitorv2' in asm.find('.//{*}dpiAwareness').text.lower()
-        assert '1.3.0'.encode('utf-16le') in items[16,1]
+        assert '1.4.0'.encode('utf-16le') in items[16,1]
         group=items[14,1]
         assert struct.unpack_from('<HHH',group)==(0,1,10)
         sizes=[]
@@ -45,6 +47,7 @@ def inspect(out,desktop=False):
         result[arch]=dict(bytes=path.stat().st_size,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
             machine=hex(machine),subsystem='Windows GUI',startup=requested['level'],iconSizes=sorted(sizes),ASLR=True,NX=True)
         obj.close()
+    if desktop:assert result['amd64']['sha256']!=result['intel155h']['sha256']
     return result
 
 if __name__=='__main__':
