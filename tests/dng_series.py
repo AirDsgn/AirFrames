@@ -8,6 +8,7 @@ from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -17,15 +18,38 @@ from bridgeqa import editor, picker
 from field_workflow import attach, ready
 
 
-def measure(page,paths,count):
+def measure(page,paths,count,linked=False):
     attach(page)
     page.evaluate("()=>af.createProject('DNG')")
     picker(page,paths)
-    info=page.evaluate("""async()=>{
+    info=page.evaluate("""async linked=>{
+        let dir;
+        if(linked){
+            // Write the disposable camera folder once, outside the timed
+            // interval. Number files to preserve order through folder scans.
+            dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Samples',{create:true});
+            for(const [i,file] of Array.from(cardFiles.files).entries()){
+                const entry=await dir.getFileHandle(String(i).padStart(6,'0')+'.DNG',{create:true});
+                await file.stream().pipeTo(await entry.createWritable());
+            }
+        }
         const start=performance.now();
-        const ok=await af.addFiles([...cardFiles.files]);
-        return {ok,n:af.photos.length,seconds:(performance.now()-start)/1000};
-    }""")
+        let ok;
+        if(linked){
+            await af.linked.pick(dir);
+            ok=!af.errorLog.length;
+        }else ok=await af.addFiles([...cardFiles.files]);
+        const seconds=(performance.now()-start)/1000;
+        if(linked)for(const photo of af.photos){
+            if(!photo.folderId||photo.meta.proxy)throw Error('Duplicate or unlinked item');
+            for(const store of [af.db.originals,af.db.proxies]){
+                if(!store)continue;
+                try{await store.getFileHandle(photo.id);throw Error('Duplicate catalog data');}
+                catch(e){if(e.name!=='NotFoundError')throw e;}
+            }
+        }
+        return {ok,n:af.photos.length,seconds,linked};
+    }""",linked)
     assert info['ok'] and info['n']==len(paths),info
     info['fps']=info['n']/info['seconds']
     page.evaluate("""n=>{
@@ -76,7 +100,7 @@ def measure(page,paths,count):
         page.locator('[data-action=auto-light]').click()
         ready(page,'!!af.lastAutoLight',300)
         auto=page.evaluate('af.lastAutoLight')
-        assert auto['count']==count
+        assert auto['count']==count and auto['skipped']==0,auto
     else:auto=None
     assert not page.evaluate('af.errorLog.length')
     return {'inputBytes':sum(p.stat().st_size for p in paths),'import':info,'export':output,'autoLight':auto}
@@ -86,6 +110,7 @@ if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('dng',type=Path,nargs='+')
     cli.add_argument('--native',action='store_true',help='test Desktop assets in headless Chromium')
+    cli.add_argument('--linked',action='store_true',help='prepare a temporary folder and link it instead of importing copies')
     cli.add_argument('--repeat',type=int,default=1)
     cli.add_argument('--export',type=int)
     args=cli.parse_args()
@@ -94,4 +119,7 @@ if __name__=='__main__':
     if not all(p.suffix.lower()=='.dng' for p in paths) or not 2<=count<=len(paths):
         cli.error('Provide DNG files and select at least two frames to export as a ZIP.')
     with TemporaryDirectory() as tmp,editor(native=args.native,profile=tmp) as p:
-        print(json.dumps(measure(p,paths,count),indent=2))
+        needed=sum(path.stat().st_size for path in paths)
+        if args.linked and shutil.disk_usage(tmp).free<needed+2560*1024**2:
+            cli.error('Leave 2.5 GiB free on the temporary volume after staging the DNG files.')
+        print(json.dumps(measure(p,paths,count,args.linked),indent=2))

@@ -208,6 +208,19 @@ def check(p,out,quick=False,standalone=False):
     ready(p,"!document.getElementById('dialog').open")
     print('PASS performance panel, DNG probe, no catalog mutation, direct reads',direct,flush=True)
     if not quick:
+        # A user can cancel immediately, even during the memory query.
+        assert p.evaluate("""async()=>{
+            const x=af.photos[2];
+            af.select([x.id]);
+            delete x.lightMeter;
+            const before=JSON.stringify(x.state);
+            const task=af.action('auto-light');
+            const job=af.autoJob;
+            if(!job)return false;
+            job.cancel();
+            await task;
+            return !af.autoJob&&!af.imports.has(job.id)&&!x.lightMeter&&JSON.stringify(x.state)===before;
+        }""")
         # The first click remeasures an old display-referred source. A
         # manual edit made in flight wins, even with a different selection.
         assert p.evaluate("""async()=>{

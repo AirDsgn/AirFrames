@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {profileOf,planBatch,startStats,checkPressure,computeFor,calibrationKey,batchRouter} from '../src/core/acceleration.js';
+import {profileOf,planBatch,meterPlan,startStats,checkPressure,computeFor,calibrationKey,batchRouter} from '../src/core/acceleration.js';
 import {chooseEngine,rememberSample} from '../src/core/dng-benchmark.js';
 
 const intel='ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)';
@@ -16,6 +16,19 @@ assert(target.tuned&&target.ultra&&target.arc&&target.compute);
 assert(importing(target).gpuIndexEnabled);
 assert.equal(importing(target).count,5);
 assert.equal(plan(target).count,4);
+const meters=Array.from({length:175},()=>({meta:{...dng,raw:true,size:32_250_000}}));
+assert.equal(meterPlan(target,meters,2).count,5);
+assert(meterPlan(target,meters,2).gpuIndexEnabled);
+assert(!meterPlan(target,meters,2).compute);
+assert.equal(meterPlan(target,meters,2,true).count,2);
+assert.equal(meterPlan(target,meters.slice(0,1),2).count,1);
+assert(!meterPlan(target,[{}],2).gpuIndexEnabled);
+assert(!meterPlan(profileOf({...machine,mode:'compatible'}),meters,2).gpuIndexEnabled);
+for(const change of [{size:72*1024**2},{format:'ARW'},{width:12000},{raw:false},{width:0}]){
+  const mixed=[...meters,{meta:{...meters[0].meta,...change}}];
+  assert.equal(meterPlan(target,mixed,2).count,2);
+  assert(!meterPlan(target,mixed,2).gpuIndexEnabled);
+}
 assert.equal(plan(standard).count,3);
 assert.equal(plan(target,45).count,2);
 assert.equal(plan(target,100).compute,false);
@@ -81,5 +94,11 @@ stats.checked=-3000;
 await checkPressure(stats,pool);
 assert.equal(pool.count,1);
 assert(stats.limited&&!stats.compute);
+const veryLow=startStats(meterPlan(target,meters,2));
+globalThis.airDesktop.hardware=async()=>({physicalMiB:15800});
+veryLow.checked=-3000;
+pool.count=5;
+await checkPressure(veryLow,pool);
+assert(veryLow.limited&&!veryLow.gpuIndexEnabled&&pool.count===1);
 delete globalThis.airDesktop;
 console.log('PASS Arc shared memory budget, CPU fallback, sensor calibration and batch selection');

@@ -32,7 +32,9 @@ export async function refreshHardware(app){
 
 export function planBatch(profile,kind,total,standard,maxMP,compact,otherBusy=false){
   const {free,cores,tuned,physical,ram,choice,exclusiveEdition}=profile;
-  const importing=kind==='import';
+  // The uncached light meter uses the 640 px indexing pipeline. It
+  // never retains full colour planes for a supported camera DNG.
+  const importing=kind==='import'||kind==='meter';
   // A full 24 MP export has the packed CFA, two upload rings, an
   // RGBA16UI target, float mip levels and JPEG output live at once.
   const cost=importing?600:Math.ceil(380+Math.max(12,maxMP)*33);
@@ -53,6 +55,16 @@ export function planBatch(profile,kind,total,standard,maxMP,compact,otherBusy=fa
     choice,limited:ceiling<standard||otherBusy};
 }
 
+// A linked DNG with a header-only preview needs a first light reading.
+// Avoid treating a large or unknown camera file like a compact raw.
+export function meterPlan(profile,items,standard,otherBusy=false){
+  const compact=items.every(({meta:m})=>m?.format==='DNG'&&m.raw&&m.size>0&&m.size<=52*1024**2&&
+    m.width>0&&m.height>0&&m.width*m.height<=36_000_000);
+  const plan=planBatch(profile,'meter',items.length,standard,0,compact,otherBusy);
+  if(!compact)plan.gpuIndexEnabled=false;
+  return plan;
+}
+
 // Even under external memory pressure do not kill an accepted file or
 // interrupt its journal. Retire idle slots before starting the next one.
 export async function checkPressure(report,pool){
@@ -60,8 +72,10 @@ export async function checkPressure(report,pool){
      performance.now()-report.checked<2600)return;
   report.checked=performance.now();
   const now=await globalThis.airDesktop.hardware().catch(()=>null);
-  if(!Number.isFinite(now?.freeMiB)||now.freeMiB>1800)return;
-  const target=now.freeMiB<1024?1:pool.count-1;
+  // Windows omits a zero-valued freeMiB, including at peak pressure.
+  const free=now?.freeMiB??(now?.physicalMiB?0:null);
+  if(!Number.isFinite(free)||free>1800)return;
+  const target=free<1024?1:pool.count-1;
   if(pool.count>target){
     pool.limit(target);
     report.minimum=target;

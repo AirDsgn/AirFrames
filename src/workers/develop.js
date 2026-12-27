@@ -80,6 +80,7 @@ async function prepare(data,level,signal) {
     signal({phase:'decoding'});
     const source=await decode(file,data.name,{meta:data.meta,compact:true,board:small?proxyBound:0,
       metrics:data.timing,stored,
+      reduce:small&&data.gpuIndex&&!renderer.gpu.software?(...args)=>indexDNG(renderer.gpu,...args):null,
       compute:!small&&data.compute&&!renderer.gpu.software?computeBayer:null,
       upload:frame=>renderer.gpu.upload(frame)});
     if(data.meta?.previewOnly)delete source.meta.previewOnly;
@@ -265,9 +266,11 @@ async function work(kind,data,signal,check) {
     const catalogKey=data.meta.previewOnly?meterKey(data.state,data.meta):null;
     renderer??=await createRenderer({lazy:true});
     try{
+      if(data.gpuIndex)data.timing={};
       const proxy=await prepare(data,'board',signal);
       check();
       const reading=measureLight({pixels:renderer.gpu.read(proxy),w:proxy.w,h:proxy.h},data.state,proxy.meta);
+      if(data.timing)signal({phase:'meter',gpuIndex:!!data.timing.gpuIndex,failed:!!data.timing.reason});
       if(catalogKey&&catalogKey!==reading.key)reading.catalogKey=catalogKey;
       return reading;
     }finally{evict(data.id);renderer.gpu.trim(16*1024**2);}
