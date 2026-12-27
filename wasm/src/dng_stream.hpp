@@ -13,13 +13,12 @@
 class HorizontalScan {
     static constexpr unsigned prefixBits=13;
     const uint8_t *pos, *end;
+    // Align the next code with the high bit. Refill runs with count < 27,
+    // so a 32-bit load fits and every symbol has a constant-time peek.
     uint64_t bits=0;
     unsigned count=0;
-    std::array<int32_t,1u<<prefixBits> table;
+    std::array<uint32_t,1u<<prefixBits> table;
 
-    static int difference(unsigned x,unsigned width) {
-        return width && x<(1u<<(width-1)) ? int(x)-int((1u<<width)-1) : int(x);
-    }
     bool configure(const uint16_t *codes) {
         if (!codes || !codes[0] || codes[0]>prefixBits) return false;
         for (unsigned k=0;k<table.size();k++) {
@@ -28,10 +27,8 @@ class HorizontalScan {
             if (length>prefixBits || width>14) return false;
             // A zero length denotes an unused prefix. Reject it if reached.
             if (!length) {table[k]=0;continue;}
-            if (length+width<=prefixBits) {
-                const auto x=(k>>(prefixBits-length-width))&((1u<<width)-1);
-                table[k]=difference(x,width)*65536+int(length+width);
-            } else table[k]=int(width*256+length+width);
+            // Low byte = complete code length, high bits = payload mask.
+            table[k]=(((1u<<width)-1)<<8)|(length+width);
         }
         return true;
     }
@@ -42,29 +39,27 @@ class HorizontalScan {
             // Test for any 0xff byte before consuming a whole word.
             const uint32_t z=~word;
             if (!((z-0x01010101u)&~z&0x80808080u)) {
-                bits=(bits<<32)|__builtin_bswap32(word);
+                bits|=uint64_t(__builtin_bswap32(word))<<(32-count);
                 pos+=4;count+=32;
                 return;
             }
         }
         for (int i=0;i<4 && pos<end;i++) {
             if (*pos==255 && (end-pos<2 || pos[1]!=0)) break;
-            bits=(bits<<8)|*pos;
+            bits|=uint64_t(*pos)<<(56-count);
             count+=8;pos+=1+(*pos==255);
         }
     }
     bool next(int &predictor) {
         if (count<prefixBits+14) refill();
-        if (!count) return false;
-        const uint32_t head=uint32_t((bits<<(64-count))>>32);
-        const int32_t entry=table[head>>(32-prefixBits)];
-        const unsigned length=entry&255;
-        if (!length || length>count) return false;
-        const unsigned width=(entry>>8)&255;
-        int delta=entry>>16;
-        if (width) delta=difference((head>>(32-length))&((1u<<width)-1),width);
-        count-=length;
-        predictor+=delta;
+        const uint32_t head=uint32_t(bits>>32);
+        const unsigned entry=table[head>>(32-prefixBits)];
+        const unsigned length=entry&255,mask=entry>>8;
+        if(!length||length>count)return false;
+        const unsigned payload=(head>>(32-length))&mask;
+        bits<<=length;count-=length;
+        // JPEG sign extension also covers width zero (mask == 0).
+        predictor+=int(payload)-int((payload<=(mask>>1))*mask);
         return unsigned(predictor)<16384;
     }
 public:

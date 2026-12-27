@@ -37,6 +37,11 @@ void main(){
     float mask=sharp.w==0.?1.:smoothstep(.065*sharp.w,.065*sharp.w+.045,edge);
     float difference=y-mean, limit=(.028+.082*sharp.z)*(.3+sqrt(y));
     float delta=limit*tanh(difference*sharp.x*(.95+sharp.z)/limit)*mask;
-    frag=vec4(max(vec3(0.),c*(1.+delta/(y+.002))),1.);
+    vec3 corrected=max(vec3(0.),c*(1.+delta/(y+.002)));
+#ifdef SCREEN_SHARP
+    frag=vec4(clamp(toSRGB(corrected),0.,1.),1.);
+#else
+    frag=vec4(corrected,1.);
+#endif
 }
 

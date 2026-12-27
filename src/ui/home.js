@@ -1,3 +1,4 @@
+import {speedButton} from './performance.js';
 import {installProductInfo} from './about.js';
 import {$,$$,escape,icon,button,brand,separator,plural,fmtDate,modal,askName,disposableURLs,confirmAction,popup,item,run,notify} from './common.js';
 import {spline} from '../engine/math.js';
@@ -21,7 +22,7 @@ export class Home {
       tabs.map(([key,glyph,title])=>button('home-'+key,glyph,title,'',this.tab===key?'aria-current="page"':'')).join('')+
       '</nav><div class="grow"></div><div class="home-tools row">'+
       button('add-folder','folder-input','Импортировать папку')+separator+
-      button('search','search','Поиск · Ctrl F')+button('settings','settings','Настройки')+
+      button('search','search','Поиск · Ctrl F')+speedButton()+button('settings','settings','Настройки')+
       button('help','circle-question-mark','Справка и клавиши')+'</div>';
     installProductInfo($('.home-tools'),$('#top .brand img'));
     $('#home').innerHTML='<div id="shelf"><div class="shelf-heading"></div><div id="entries"></div></div>';

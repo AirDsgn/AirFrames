@@ -36,10 +36,26 @@ vec4 sampleAt(sampler2D tex, vec2 p) {
     return texture(tex,p);
 #endif
 }
+#ifdef SCREEN_SHARP
+// GL presents the default framebuffer upside down relative to our sensor
+// tiles. Flip the centre first to preserve the direction of every offset.
+vec3 neighbor(ivec2 delta) {
+    ivec2 p=ivec2(gl_FragCoord.xy),lim=textureSize(src,0)-1;
+    p.y=lim.y-p.y;
+    vec3 pixel=texelFetch(src,clamp(p+delta,ivec2(0),lim),0).rgb;
+#ifdef MONO_INPUT
+    return pixel.rrr;
+#else
+    return pixel;
+#endif
+}
+vec3 current(){return neighbor(ivec2(0));}
+#else
 vec3 current(){return texelFetch(src,ivec2(gl_FragCoord.xy),0).rgb;}
 vec3 neighbor(ivec2 delta) {
     return texelFetch(src,clamp(ivec2(gl_FragCoord.xy)+delta,ivec2(0),textureSize(src,0)-1),0).rgb;
 }
+#endif
 vec3 neighborAt(vec2 delta) {
     ivec2 d=ivec2(floor(delta));
     vec2 f=fract(delta);

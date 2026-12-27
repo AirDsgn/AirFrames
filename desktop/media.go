@@ -318,6 +318,11 @@ func wrapHost(next http.Handler, port int) http.Handler {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == "/__desktop/hardware" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(currentHardware())
+			return
+		}
 		if r.URL.Path == "/__desktop/ready" {
 			select {
 			case viewReady <- true:

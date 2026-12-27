@@ -98,9 +98,32 @@ export async function rawCard(file,inputs){
   }
 }
 
+// A dedicated worker can read an immutable OPFS original straight into
+// LibRaw's input buffer. This avoids retaining a second whole-file JS
+// allocation per in-flight DNG. Never request a writable or exclusive lock.
+async function readStored(handle,target) {
+  let reader;
+  try {
+    reader=await handle.createSyncAccessHandle({mode:'read-only'});
+    if(reader.mode!=='read-only'||reader.getSize()!==target.byteLength)return false;
+    let at=0;
+    while(at<target.byteLength){
+      const n=reader.read(target.subarray(at),{at});
+      if(!(n>0))return false;
+      at+=n;
+    }
+    return at===target.byteLength;
+  } catch {
+    // A locked file or a browser without read-only handles can read the
+    // same snapshot through File. No partial data may reach the decoder.
+    return false;
+  } finally {reader?.close();}
+}
+
 // Workers serialize decodes. An upload callback consumes the borrowed WASM
 // view before release_image. Other callers always get their own pixel buffer.
-export async function decode(file,name=file.name,{half=false,meta=null,compact=false,board=0,upload=null}={}) {
+export async function decode(file,name=file.name,{half=false,meta=null,compact=false,board=0,upload=null,compute=null,reduce=null,metrics=null,stored=null}={}) {
+  const opened=performance.now();
   const ext=extension(name), raw=rawTypes.includes(ext);
   const kind=raw?1:['tiff','tif'].includes(ext)?2:ext==='png'?3:0;
   if (!fileTypes.includes(ext)) throw new Error('Формат не поддерживается · '+ext);
@@ -121,20 +144,33 @@ export async function decode(file,name=file.name,{half=false,meta=null,compact=f
       icc:!!payload,profile,iccMode:transform?'matrix':payload?'browser':null,codec:'Browser · '+(jpeg?'JPEG':'WebP')}};
     return upload?upload(frame):frame;
   }
-  const [d,bytes]=await Promise.all([getDecoder(),file.arrayBuffer()]);
-  const ptr=d._malloc(bytes.byteLength);
+  const direct=ext==='dng'&&stored?.createSyncAccessHandle&&
+    'mode' in (globalThis.FileSystemSyncAccessHandle?.prototype||{});
+  const length=file.size;
+  if(!Number.isSafeInteger(length)||length<=0||length>=0x80000000)throw new Error('Недопустимый размер файла');
+  const [d,bytes]=await Promise.all([getDecoder(),direct?null:file.arrayBuffer()]);
+  const ptr=d._malloc(length);
   if(!ptr) throw new Error('Недостаточно памяти для декодирования');
   try {
-    d.HEAPU8.set(new Uint8Array(bytes),ptr);
+    if(direct&&await readStored(stored,d.HEAPU8.subarray(ptr,ptr+length))){
+      if(metrics)metrics.direct=true;
+    }else{
+      const buffer=bytes||await file.arrayBuffer();
+      if(buffer.byteLength!==length)throw new Error('Файл изменился при чтении');
+      d.HEAPU8.set(new Uint8Array(buffer),ptr);
+    }
     const index=ext==='dng'&&!half&&board>0&&board<=1024;
-    const flags=Number(half)|(compact&&ext==='dng'?2:0)|(index?4:0);
-    let pixels=d._decode_image(kind,ptr,bytes.byteLength,flags);
+    const deferred=compact&&ext==='dng'&&!half&&(index?reduce:compute);
+    const flags=Number(half)|(compact&&ext==='dng'?2:0)|(index?4:0)|(deferred?8:0);
+    const reading=performance.now();
+    if(metrics)metrics.read=reading-opened;
+    let pixels=d._decode_image(kind,ptr,length,flags);
     // Unusual camera geometry may not support 2×2 indexing. Always retry
     // with the ordinary LibRaw path, never with the camera JPEG.
-    if(!pixels&&(flags&6))pixels=d._decode_image(kind,ptr,bytes.byteLength,0);
+    if(!pixels&&(flags&6))pixels=d._decode_image(kind,ptr,length,0);
     if(!pixels) throw new Error((raw?'LibRaw':ext.toUpperCase())+' · '+text(d,0));
     const ix=d._image_info()/4;
-    const a=d.HEAPF32.slice(ix,ix+48);
+    const a=d.HEAPF32.slice(ix,ix+49);
     const [w,h,bits,flip]=a;
     const [white,black,sensorW,sensorH,scale]=a.subarray(8);
     const orientation=kind===3?inputs.orientation||1:flip||1;
@@ -163,6 +199,40 @@ export async function decode(file,name=file.name,{half=false,meta=null,compact=f
     }
     const frame={w,h,orientation,scale,gamma:a[22],raw,matrix:metadata.matrix,meta:metadata,
       ...(a[23]>=2?readResponse(d,65536):{})};
+    if(metrics){
+      metrics.mono=a[45]===1;
+      metrics.fastIndex=!!(index&&(a[43]||a[45]===1));
+    }
+    if(index&&deferred&&(a[44]||a[45]===1)){
+      if(metrics)metrics.raw=performance.now()-reading;
+      if(Math.max(w,h)>board)try{
+        const texture=reduce(d,pixels,a,frame,fitSize(nativeW,nativeH,board));
+        if(texture){
+          if(metrics)metrics.gpuIndex=true;
+          return texture;
+        }
+      }catch(error){
+        if(error.name==='AbortError'||/GLSL/.test(error.message))throw error;
+        if(metrics)metrics.reason=error.message;
+      }
+      if(a[44]){
+        pixels=d._complete_mosaic();
+        if(!pixels)throw Error('Не удалось собрать превью матрицы DNG');
+      }
+    }
+    if(!index&&deferred&&a[44]&&a[43]){
+      if(metrics)metrics.raw=performance.now()-reading;
+      try{
+        const texture=await compute(d,pixels,a,frame);
+        if(metrics)metrics.gpu=texture.bayer;
+        return texture;
+      } catch(error){
+        if(error.name==='AbortError')throw error;
+        if(metrics)metrics.reason=error.message;
+        pixels=d._complete_mosaic();
+        if(!pixels)throw Error('Не удалось завершить обработку матрицы DNG');
+      }
+    }
     if(index&&Math.max(w,h)>board){
       const size=fitSize(nativeW,nativeH,board);
       const view=d._camera_proxy(size.w,size.h);
@@ -174,6 +244,10 @@ export async function decode(file,name=file.name,{half=false,meta=null,compact=f
     if(!frame.pixels){
       frame.monoPlane=a[45]===1;
       frame.pixels=d.HEAPU16.subarray(pixels/2,pixels/2+w*h*(frame.monoPlane?1:4));
+    }
+    if(metrics){
+      metrics.raw=performance.now()-reading;
+      metrics.cpu=!!(raw&&a[40]!==1&&!index);
     }
     if(upload)return await upload(frame);
     frame.pixels=frame.pixels.slice();

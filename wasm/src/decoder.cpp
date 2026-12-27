@@ -4,7 +4,7 @@
 #define LIBRAW_LIBRARY_BUILD
 #include <libraw/libraw.h>
 #include "file_stream.hpp"
-#include "dng_stream.hpp"
+#include "dng_plane.hpp"
 #include <lcms2.h>
 #include <png.h>
 #include <tiffio.h>
@@ -21,12 +21,15 @@ namespace {
 using Pixel = std::array<uint16_t, 4>;
 // The default public decode still returns interleaved RGBA16. The worker
 // can ask for a compact single plane, or for a small *index only* image.
-enum DecodeFlags { Half = 1, CompactDNG = 2, BoardPreview = 4 };
+enum DecodeFlags { Half = 1, CompactDNG = 2, BoardPreview = 4, DeferBayer = 8 };
 std::unique_ptr<FrameReader> raw;
 std::vector<Pixel> rgb;
 std::vector<std::array<float,4>> reduced;
 std::string strings[7];
-float meta[48]{};
+float meta[49]{};
+sensor::Mosaic mosaic;
+std::vector<float> labTables;
+std::vector<Pixel> sampleRGB;
 constexpr size_t pixelLimit = 120000000;
 bool valid(uint32_t w, uint32_t h) {
     return w && h && w <= 65535 && h <= 65535 && size_t(w) <= pixelLimit / h;
@@ -149,10 +152,13 @@ uint16_t *monoPlane(const libraw_raw_inset_crop_t &crop,int dx,int dy) {
     auto *plane=d.rawdata.raw_image;
     const float mul=65535.f / (c.maximum-c.black);
     const unsigned black=c.cblack[0];
+    const sensor::Scale vector(black,black,mul,mul);
     for (unsigned y=0; y<h; ++y) {
         const auto *row=plane+size_t(y+top+s.top_margin)*(s.raw_pitch/2)+left+s.left_margin;
         auto *dst=plane+size_t(y)*w;
-        for (unsigned x=0; x<w; ++x) {
+        unsigned x=0;
+        for (;x+8<=w;x+=8) wasm_v128_store(dst+x,vector(row+x));
+        for (; x<w; ++x) {
             unsigned value=row[x];
             dst[x]=uint16_t(std::min(65535.f,float(value>black?value-black:0u)*mul));
         }
@@ -162,6 +168,51 @@ uint16_t *monoPlane(const libraw_raw_inset_crop_t &crop,int dx,int dy) {
     meta[36]=left; meta[37]=top; meta[38]=s.left_margin; meta[39]=s.top_margin;
     meta[45]=1;
     return plane;
+}
+
+// The fallback runs on the *same* in-memory plane even if an adapter
+// disappears mid-export. No second disk read, entropy decode or WB pass.
+uint16_t *finishMosaic() {
+    if (!raw || !mosaic.pixels) return nullptr;
+    const auto w=mosaic.width,h=mosaic.height;
+    if(meta[46]){
+        const unsigned bw=meta[0],bh=meta[1];
+        rgb.resize(size_t(bw)*bh);
+        mosaic.bin(rgb.front().data(),meta[36],meta[37],bw,bh);
+        return rgb.front().data();
+    }
+    rgb.resize(size_t(w)*h);
+    raw->packed(mosaic.pixels,mosaic.pattern,rgb.front().data(),w,h);
+    const unsigned left=meta[36],top=meta[37],columns=meta[0],rows=meta[1];
+    if(left || top || columns!=w)for(unsigned y=0;y<rows;y++)
+        std::memmove(rgb.data()+y*columns,rgb.data()+(y+top)*w+left,columns*sizeof(Pixel));
+    meta[42]=1;
+    return rgb.front().data();
+}
+
+uint16_t *scaledBayer(FrameBounds full,bool bin,bool defer) {
+    const auto w0=raw->imgdata.sizes.width,h0=raw->imgdata.sizes.height;
+    if (!valid(full.width,full.height) || !valid(w0,h0) ||
+        full.left+full.width>w0 || full.top+full.height>h0 ||
+        !mosaic.read(*raw,w0,h0)) return nullptr;
+    const auto &c=raw->imgdata.color;
+    const auto &s=raw->imgdata.sizes;
+    meta[0]=full.width;meta[1]=full.height;
+    meta[12]=2.f/(c.pre_mul[1]>.001f?c.pre_mul[1]:1.f);
+    for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)meta[13+i*3+j]=c.rgb_cam[i][j];
+    meta[36]=full.left; meta[37]=full.top;
+    meta[38]=s.left_margin;meta[39]=s.top_margin;
+    meta[43]=mosaic.pattern;
+    if(bin){
+        const unsigned w=full.width/2,h=full.height/2;
+        meta[46]=full.width;meta[47]=full.height;
+        meta[0]=w;meta[1]=h;
+        // A deferred board can consume the R16UI sensor plane directly.
+        // finishMosaic() bins on the CPU if GPU staging is unavailable.
+    }
+    if (!defer) return finishMosaic();
+    meta[44]=mosaic.width;meta[48]=mosaic.height;
+    return mosaic.pixels;
 }
 
 uint16_t *camera(uint8_t *bytes, size_t length, int flags) {
@@ -223,6 +274,10 @@ uint16_t *camera(uint8_t *bytes, size_t length, int flags) {
         c.cam_mul[0]>0 && c.cam_mul[1]>0 && c.cam_mul[2]>0 &&
         !(1 & (full.width|full.height|full.left|full.top|s.width|s.height)) &&
         std::max(full.width,full.height)>=1920;
+    if (!half && (flags&CompactDNG) && d.idata.dng_version &&
+        d.idata.colors==3 && standardBayer(pattern) && valid(s.raw_width,s.raw_height)) {
+        if (auto *out=scaledBayer(full,bin,(flags&DeferBayer)&&(bin||!(flags&BoardPreview))))return out;
+    }
     if (bin) {
         p.half_size=1;
         half=true;
@@ -518,13 +573,40 @@ uint16_t *pngImage(uint8_t *data, size_t length) {
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void release_image() {
     raw.reset();
+    mosaic={};
+    decltype(labTables)().swap(labTables);
+    decltype(sampleRGB)().swap(sampleRGB);
     std::vector<Pixel>().swap(rgb);
     decltype(reduced)().swap(reduced);
+}
+EMSCRIPTEN_KEEPALIVE uint16_t *complete_mosaic() {
+    try{return finishMosaic();}catch(...){return nullptr;}
+}
+EMSCRIPTEN_KEEPALIVE const float *lab_table(){
+    if(!raw||!mosaic.pixels)return nullptr;
+    try{
+        labTables.resize(3*65536*4);
+        raw->tables(labTables.data());
+        return labTables.data();
+    }catch(...){return nullptr;}
+}
+EMSCRIPTEN_KEEPALIVE const uint16_t *bayer_check(unsigned x,unsigned y,unsigned w,unsigned h){
+    if(!raw || !mosaic.pixels || w<24 || h<24 || w>256 || h>256 ||
+       ((x|y)&1) || x>mosaic.width-w || y>mosaic.height-h ||
+       w>mosaic.width || h>mosaic.height) return nullptr;
+    try{
+        std::vector<uint16_t> patch(w*h);
+        for(unsigned i=0;i<h;i++)std::copy_n(mosaic.pixels+(y+i)*mosaic.width+x,w,patch.data()+i*w);
+        sampleRGB.resize(w*h);
+        raw->packed(patch.data(),mosaic.pattern,sampleRGB.front().data(),w,h);
+        return sampleRGB.front().data();
+    }catch(...){return nullptr;}
 }
 EMSCRIPTEN_KEEPALIVE float *camera_proxy(unsigned w,unsigned h) {
     if(!raw)return nullptr;
     try {
         if(meta[45]==1)return reduceCamera<1>(raw->imgdata.rawdata.raw_image,w,h);
+        if(mosaic.pixels&&!rgb.empty())return reduceCamera<4>(rgb.front().data(),w,h);
         if(raw->imgdata.image)return reduceCamera<4>(&raw->imgdata.image[0][0],w,h);
     }catch(...){return nullptr;}
     return nullptr;

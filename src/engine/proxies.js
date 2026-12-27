@@ -1,4 +1,4 @@
-// Persistent, ungraded scene-linear previews. A WebP card is only a display surface.
+// Persistent, ungraded scene-linear previews. A JPEG or WebP card is only a display surface.
 // The descriptor is committed with its photo after the OPFS write is complete.
 import {encodeProxy,proxyBytes,proxyFrame} from './proxy-data.js';
 export {proxyBound} from './proxy-data.js';

@@ -1,3 +1,4 @@
+import {exclusive} from '../core/acceleration.js';
 // An anchored, non-modal disclosure. A click pins it, hover alone never
 // moves focus. The same code also runs offline without a server or a bridge.
 export function installProductInfo(tools,logo) {
@@ -17,8 +18,9 @@ export function installProductInfo(tools,logo) {
       <span class="air-logo" aria-hidden="true"></span>
       <span><span class="air-caption">О продукте</span>
       <strong>AirFrames</strong></span>
-      <span class="air-version">1.3.0</span>
+      <span class="air-version">1.4.0</span>
     </div>
+    ${exclusive()?'<p>Intel Core Ultra 7 155H · Exclusive Edition</p>':''}
     <p>Отбор фото, проявка RAW и экспорт серий на одном полотне.</p>
     <div class="air-credit">
       <span>Автор · <b>Айрат</b></span>

@@ -23,6 +23,12 @@ export class WorkerPool {
     this.workers.push(slot);
     return slot;
   }
+  limit(count) {
+    this.count=Math.max(1,Math.min(this.count,count));
+    for(const slot of [...this.workers]){
+      if(!slot.task&&this.workers.length>this.count)this.remove(slot);
+    }
+  }
   remove(slot,error) {
     if(!this.workers.includes(slot))return;
     clearTimeout(slot.timer);
@@ -45,6 +51,7 @@ export class WorkerPool {
     });
   }
   pump() {
+    if(this.workers.length>this.count)this.limit(this.count);
     while(this.queue.length) {
       const slot=this.workers.find(t=>!t.task)||(this.workers.length<this.count?this.makeSlot():null);
       if(!slot) return;

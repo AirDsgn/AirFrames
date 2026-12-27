@@ -92,10 +92,18 @@ class BayerReader : public LibRaw {
         wasm_v128_store(work.vote+j,wasm_i32x4_sub(neighbors(a,l,ab),neighbors(b,l,ab)));
     }
     static uint16_t clip(int x) {return std::clamp(x,0,65535);}
-    static uint16_t green(const uint16_t (*p)[4],int c,int d) {
-        const int l=p[-d][1],r=p[d][1];
-        int value=(2*(l+r+p[0][c])-p[-2*d][c]-p[2*d][c])>>2;
+    static uint16_t green(int center,int l,int r,int l2,int r2) {
+        int value=(2*(l+r+center)-l2-r2)>>2;
         return std::clamp(value,std::min(l,r),std::max(l,r));
+    }
+    void projection(v128_t *cols) {
+        for(int i=0;i<3;i++) {
+            float xyz[4]={};
+            for(int a=0;a<3;a++)for(int k=0;k<3;k++)
+                xyz[a]+=float(LibRaw_constants::xyz_rgb[a][k]*imgdata.color.rgb_cam[k][i]/
+                              LibRaw_constants::d65_white[a]);
+            cols[i]=wasm_v128_load(xyz);
+        }
     }
     void interpolateTiles() {
         const auto &i=imgdata.idata;
@@ -111,44 +119,42 @@ class BayerReader : public LibRaw {
         }
         fastBayer=true;
         border_interpolate(5);
+        const int w=imgdata.sizes.width,h=imgdata.sizes.height;
+        auto *img=imgdata.image;
+        adaptive(w,h,[&](int j,int color){return int(img[j][color]);},
+                     [&](int j){return img[j];});
+    }
+    template<class Read,class Write>
+    void adaptive(int w,int h,Read sample,Write output) {
         auto work=std::make_unique<Work>();
         auto &out=*work;
         const auto &lut=labTransfer();
-        const int w=imgdata.sizes.width,h=imgdata.sizes.height;
-        auto *img=imgdata.image;
-        v128_t cols[3];
-        for(int i=0;i<3;i++) {
-            float xyz[4]={};
-            for(int a=0;a<3;a++)for(int k=0;k<3;k++)
-                xyz[a]+=float(LibRaw_constants::xyz_rgb[a][k]*imgdata.color.rgb_cam[k][i]/
-                              LibRaw_constants::d65_white[a]);
-            cols[i]=wasm_v128_load(xyz);
-        }
+        v128_t cols[3];projection(cols);
         for(int y0=2;y0<h-8;y0+=step)for(int x0=2;x0<w-8;x0+=step) {
             const int ny=std::min(step,h-y0-8),nx=std::min(step,w-x0-8);
             for(int y=0;y<ny+6;y++) {
                 const int start=FC(y0+y,x0)&1,c=FC(y0+y,x0+start);
                 for(int x=start;x<nx+6;x+=2) {
-                    const auto *p=img+(y0+y)*w+x0+x;
+                    const int p=(y0+y)*w+x0+x;
                     const int j=y*pitch+x;
-                    out.plane[0].rgb[j][1]=green(p,c,1);
-                    out.plane[1].rgb[j][1]=green(p,c,w);
+                    out.plane[0].rgb[j][1]=green(sample(p,c),sample(p-1,1),sample(p+1,1),sample(p-2,c),sample(p+2,c));
+                    out.plane[1].rgb[j][1]=green(sample(p,c),sample(p-w,1),sample(p+w,1),sample(p-2*w,c),sample(p+2*w,c));
                 }
             }
             for(int y=1;y<ny+5;y++){
                 for(int x=1;x<nx+5;x++){
                     const int j=y*pitch+x,c=FC(y0+y,x0+x);
-                    const auto *p=img+(y0+y)*w+x0+x;
+                    const int p=(y0+y)*w+x0+x;
                     for(auto &plane:out.plane){
                         auto *a=plane.rgb;
-                        a[j][c]=p[0][c];
+                        a[j][c]=sample(p,c);
                         if(c==1) {
                             const int u=FC(y+y0,x+x0+1),v=2-u;
-                            a[j][u]=clip(p[0][1]+((p[-1][u]+p[1][u]-a[j-1][1]-a[j+1][1])>>1));
-                            a[j][v]=clip(p[0][1]+((p[-w][v]+p[w][v]-a[j-pitch][1]-a[j+pitch][1])>>1));
+                            a[j][u]=clip(sample(p,1)+((sample(p-1,u)+sample(p+1,u)-a[j-1][1]-a[j+1][1])>>1));
+                            a[j][v]=clip(sample(p,1)+((sample(p-w,v)+sample(p+w,v)-a[j-pitch][1]-a[j+pitch][1])>>1));
                         }else{
                             const int k=2-c;
-                            int diag=p[-w-1][k]+p[-w+1][k]+p[w-1][k]+p[w+1][k];
+                            int diag=sample(p-w-1,k)+sample(p-w+1,k)+sample(p+w-1,k)+sample(p+w+1,k);
                             diag-=a[j-pitch-1][1]+a[j-pitch+1][1]+a[j+pitch-1][1]+a[j+pitch+1][1];
                             a[j][k]=clip(a[j][1]+((diag+1)>>2));
                         }
@@ -167,7 +173,7 @@ class BayerReader : public LibRaw {
                     const int right=column(x+1),score=left+center+right;
                     left=center;center=right;
                     const int j=y*pitch+x;
-                    auto *dest=img[(y0+y)*w+x0+x];
+                    auto *dest=output((y0+y)*w+x0+x);
                     const auto *a=out.plane[0].rgb[j],*b=out.plane[1].rgb[j];
                     for(int k=0;k<3;k++)dest[k]=score>0?a[k]:score<0?b[k]:(a[k]+b[k])/2;
                 }
@@ -175,6 +181,39 @@ class BayerReader : public LibRaw {
         }
     }
 public:
+    // Reuse the very same AHD implementation for a software fallback and
+    // for a small on-device reference crop before trusting WebGPU.
+    void packed(const uint16_t *src,unsigned pattern,
+                uint16_t *dst,int w,int h){
+        const auto previous=imgdata.idata.filters;
+        imgdata.idata.filters=pattern*0x01010101u;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            if(x==5 && y>=5 && y<h-5)x=w-5;
+            int sum[3]{},count[3]{};
+            for(int v=std::max(0,y-1);v<=std::min(y+1,h-1);v++)
+                for(int u=std::max(0,x-1);u<=std::min(x+1,w-1);u++){
+                    int k=FC(v,u);
+                    sum[k]+=src[v*w+u];count[k]++;
+                }
+            auto *p=dst+(y*w+x)*4;
+            for(int k=0;k<3;k++) p[k]=k==FC(y,x)?src[y*w+x]:sum[k]/count[k];
+        }
+        adaptive(w,h,[&](int j,int){return int(src[j]);},[&](int j){return dst+j*4;});
+        imgdata.idata.filters=previous;
+    }
+    // Keep the exact intermediate f32 rounding of LibRaw's RGB -> XYZ
+    // projection on drivers that contract multiply-adds. The fourth column
+    // carries the Lab transfer and luminance code, shared by both directions.
+    void tables(float *values) {
+        v128_t cols[3];projection(cols);
+        const auto &lut=labTransfer();
+        for(int k=0;k<3;k++)for(unsigned i=0;i<65536;i++){
+            auto a=wasm_f32x4_mul(cols[k],wasm_f32x4_splat(i));
+            if(k==0)a=wasm_f32x4_add(a,wasm_f32x4_splat(.5f));
+            const float aux=k==0?lut[i]:k==1?float(int(64.f*(116.f*lut[i]-16.f))):0.f;
+            wasm_v128_store(values+(k*65536+i)*4,wasm_f32x4_replace_lane(a,3,aux));
+        }
+    }
     bool fastBayer=false;
     void enableBayer(){
         callbacks.interpolate_bayer_cb=[](void *ctx){

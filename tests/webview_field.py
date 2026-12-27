@@ -27,7 +27,7 @@ from overview import check as check_overview
 from quick_light import check as check_light
 
 
-def build_test_window(root, port):
+def build_test_window(root, port, intel):
     # go-webview2 v1.0.23 replaces WEBVIEW2_* with explicit loader options.
     # Supply a loopback Playwright port through that supported option in the
     # test binary only. Nothing under desktop/, build/runtime or dist/ is edited.
@@ -48,9 +48,11 @@ def build_test_window(root, port):
     mapping = root / 'qa_window.json'
     mapping.write_text(json.dumps({'Replace':{str(original):str(options)}}), encoding='utf-8')
     binary = root / 'AirFrames.exe'
-    env = dict(os.environ, GOARCH='amd64', GOAMD64='v1', GOOS='windows', CGO_ENABLED='0',
+    env = dict(os.environ, GOARCH='amd64', GOAMD64='v3' if intel else 'v1', GOOS='windows', CGO_ENABLED='0',
                GOWORK='off', GOFLAGS='-mod=readonly', GOTOOLCHAIN='local')
-    subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid= -H=windowsgui',
+    ldflags='-ldflags=-s -w -buildid= -H=windowsgui'
+    if intel:ldflags+=' -X main.desktopVariant=intel155h'
+    subprocess.run(['go','build','-trimpath','-buildvcs=false',ldflags,
                     '-tags=desktop','-overlay',str(mapping),'-o',str(binary),'.'],
                    cwd=stage,env=env,check=True,timeout=150)
     assert testing.encode() in binary.read_bytes()
@@ -69,7 +71,8 @@ def webview(exe):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=sock.getsockname()[1]
-        test_app=build_test_window(root,port)
+        intel='intel155h' in exe.parent.name
+        test_app=build_test_window(root,port,intel)
         packaged=exe.read_bytes()
         assert b'--remote-debugging-port=' not in packaged
         checksum=hashlib.sha256(packaged).digest()
@@ -99,6 +102,15 @@ def webview(exe):
             assert profile.is_dir() and urlsplit(p.url).hostname=='localhost'
             assert p.evaluate("!!(window.chrome?.webview&&window.airDesktop?.encode)&&crossOriginIsolated")
             assert p.evaluate("async()=>!(await import('/src/main.js')).app.projects.length")
+            assert p.evaluate("airDesktop.edition")==('intel155h' if intel else 'standard')
+            assert p.evaluate('''async()=>{
+                const m=await airDesktop.hardware();
+                return m.threads>0&&m.physicalMiB>=m.freeMiB&&m.freeMiB>0;
+            }''')
+            if intel:
+                assert p.locator('#productAboutCard').get_by_text('Intel Core Ultra 7 155H',exact=False).count()==1
+                assert p.locator('.home-tools .speed-button.ultra').count()==1
+            print('PASS WebView2 profile and native memory probe',flush=True)
             yield p
         finally:
             if proc.poll() is None:
@@ -190,6 +202,7 @@ def verify(p,out):
     p.evaluate('()=>af.goHome()')
     check_overview(p,out/'overview-inputs')
     check_light(p,out/'light',quick=True)
+    (out/'performance.png').write_bytes((out/'light'/'performance.png').read_bytes())
     assert not p.evaluate('af.errorLog') and not errors,errors
 
 

@@ -44,6 +44,20 @@ def measure(page,paths,count):
             peakTextureBytesPerWorker:Math.max(...result.results.map(x=>x.gpuPeak)),
             paths:result.results.map(x=>x.renderPath||'tiles')};
         }""")
+    # Do not include names, camera ids, the GPU driver string, free memory
+    # or photo metadata in a report that users may want to share.
+    stats=page.evaluate("""()=>{
+        const clean=r=>{
+          if(!r)return null;
+          const counts=['count','minimum','frames','gpu','gpuIndex','mono','cpu','web','direct','checks'];
+          const steps=['read','raw','develop','encode','store','write'];
+          const totals=Object.fromEntries(counts.map(k=>[k,r[k]||0]));
+          const avgMs=Object.fromEntries(steps.map(k=>[k,Math.round((r[k]||0)/Math.max(1,r.frames))]));
+          return {...totals,avgMs,switched:!!r.switched,limited:!!r.limited};
+        };
+        return [clean(af.importReport),clean(af.exportReport)];
+    }""")
+    info['report'],output['report']=stats
     output['paths']=dict(Counter(output['paths']))
     assert output['n']==count
     output['fps']=count/output['seconds']
