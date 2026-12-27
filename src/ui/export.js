@@ -1,6 +1,7 @@
 import {encodeSequence} from '../engine/sequence.js';
 import {$,$$,button,icon,modal,popup,closeDialog,closePopup,notify,plural,duration,run} from './common.js';
-import {WorkerPool,parallelism,photoInput} from '../core/pool.js';
+import {WorkerPool,batchParallelism,photoInput} from '../core/pool.js';
+import {lightOnly} from '../core/settings.js';
 import {StoredArchive,crc32} from '../core/archive.js';
 import {titleStem,photoStem,nameKey,uniqueNames} from '../core/names.js';
 
@@ -149,7 +150,10 @@ export class Exporter {
     // This scope owns the input descriptors and any partial ZIP. Keeping
     // its progress callback on the exporter would pin them after cancel.
     const parts=new Map();
-    this.pool=new WorkerPool(Math.min(2,parallelism),'Экспорт');
+    const web=['exact','long'].includes(settings.mode)&&['jpeg','webp'].includes(settings.format);
+    const count=batchParallelism(items,p=>web&&p.meta?.format==='DNG'&&p.meta.raw&&!p.meta.previewOnly&&
+      p.meta.width*p.meta.height<=(p.meta.rawChannels===1||navigator.deviceMemory>=12?28:18)*1e6&&lightOnly(p.state,p.meta));
+    this.pool=new WorkerPool(count,'Экспорт');
     this.app.headerState();
     const start=performance.now();
     const archive=folder||movie||settings.single&&items.length===1&&!policy.json?null:new StoredArchive();
@@ -202,11 +206,11 @@ export class Exporter {
         }
         if(res.decoded)input.meta=res.decoded;
         results[i]={name:names[i],width:res.w,height:res.h,size:res.size,crop:res.crop,focus:res.focus,
-          gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
+          renderPath:res.renderPath||'tiles',gpuPeak:res.stats.peak,strips:res.strips,maxStripBytes:res.maxStripBytes,provider:res.provider};
         this.completed++;parts.delete(i);update();
       }
     };
-    const jobs=Array.from({length:Math.min(items.length,2,parallelism)},process);
+    const jobs=Array.from({length:Math.min(items.length,this.pool.count)},process);
     try {
       await Promise.all(jobs);
       if(this.cancelled) return;

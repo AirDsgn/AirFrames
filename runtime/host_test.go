@@ -14,6 +14,35 @@ import (
 	"time"
 )
 
+func TestVolumeHintOnlyForTheLocalEditor(t *testing.T) {
+	handler := editorHandler(appPort)
+	for _, c := range []struct {
+		method, site, request string
+		want                  bool
+	}{
+		{"HEAD", "same-origin", "1", true},
+		{"HEAD", "cross-site", "1", false},
+		{"HEAD", "same-origin", "", false},
+		{"GET", "same-origin", "1", false},
+	} {
+		r := httptest.NewRequest(c.method, appURL, nil)
+		r.Header.Set("Sec-Fetch-Site", c.site)
+		r.Header.Set("X-AirFrames-Space", c.request)
+		w := httptest.NewRecorder()
+		handler(w, r)
+		value := w.Header().Get("X-AirFrames-Free-MiB")
+		if (value != "") != c.want {
+			t.Fatalf("unexpected storage hint for %+v", c)
+		}
+		if c.want {
+			n, err := strconv.ParseUint(value, 10, 64)
+			if err != nil || n%16 != 0 || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("invalid volume hint")
+			}
+		}
+	}
+}
+
 // Exercise the actual staged bundle, including the decoder, fonts and networks.
 func TestEditorSnapshot(t *testing.T) {
 	files := 0

@@ -18,6 +18,7 @@ import {Survey} from './ui/survey.js';
 import {LinkedFolders} from './ui/linked.js';
 import {attachSources} from './core/references.js';
 import {ingest,recoverImports} from './ui/ingest.js';
+import {correctLight} from './ui/auto-light.js';
 import {settingsDialog} from './ui/copy.js';
 import {help,preferences} from './ui/preferences.js';
 import {cloud} from './ui/cloud.js';
@@ -146,6 +147,7 @@ class AirFrames {
     run(()=>this.survey.refresh(photos,true));
   }
   async goHome(){
+    if(this.autoJob)return notify('Автокорректировка продолжается. Её можно остановить внизу полотна.');
     if(this.imports.size) return notify('Импорт продолжается. Его можно остановить внизу полотна.');
     this.inspector.finishCrop();
     this.commit();
@@ -203,7 +205,14 @@ class AirFrames {
     const setEnabled=(key,value)=>{for(const btn of $$('[data-action="'+key+'"]',$('#app')))btn.disabled=!value;};
     const history=this.inspector.cropDraft||this.history;
     setEnabled('undo',history.past.length);setEnabled('redo',history.future.length);
-    setEnabled('web-export',n||this.exporter.busy);setEnabled('full-export',n||this.exporter.busy);
+    setEnabled('web-export',!this.autoJob&&(n||this.exporter.busy));
+    setEnabled('full-export',!this.autoJob&&(n||this.exporter.busy));
+    const auto=$('[data-action="auto-light"]',this.inspector.root);
+    setEnabled('batch-light',!this.autoJob&&!this.exporter.busy);
+    if(auto){
+      auto.disabled=!!(this.autoJob||this.exporter.busy);
+      auto.setAttribute('aria-busy',String(!!this.autoJob));
+    }
     setEnabled('copy',!!this.active);setEnabled('paste',!!this.active&&!!this.prefs.clipboard);
     $('#showInspector').hidden=!this.active||!$('#inspector').hidden;
     $('#quickExport').dataset.hint=this.exporter.busy?'Экспорт выполняется':'Для веба · '+plural(n);
@@ -727,7 +736,9 @@ class AirFrames {
         item('add-folder','folder-plus','Добавить папку')+this.linked.menu()+'<hr>'+item('survey-import','route','Импорт GPX')+item('import-xmp','file-up','Импорт XMP'));
       case 'copy':this.commit();return settingsDialog(this);
       case 'paste':this.commit();return settingsDialog(this,true);
+      case 'batch-light':case 'auto-light':return correctLight(this);
       case 'web-export':case 'full-export':
+        if(this.autoJob)return notify('Дождитесь завершения автокорректировки.');
         this.commit();return this.exporter.show(key==='web-export',target);
       case 'undo':return this.historyStep(false);
       case 'redo':return this.historyStep(true);

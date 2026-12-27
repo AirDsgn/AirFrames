@@ -1,6 +1,7 @@
 import {tiffBytes,tagOutput} from '../metadata/exif.js';
 import {filterRadius} from './viewport.js';
 import {sizeOf,webGeometry} from './geometry.js';
+import {quickDNG} from './quick.js';
 
 let icc;
 async function tiffHeader(width,height,stripHeight,meta,options) {
@@ -41,6 +42,8 @@ async function renderPixels(engine,source,s,options,network,progress) {
   const focus=mode==='exact'?engine.focus(source,s.crop):[.5,.5];
   const {crop,w,h}=webGeometry(source.meta,s.crop,mode,focus,options.longEdge);
   const size=sizeOf(source.meta,crop);
+  const quick=await quickDNG(engine,source,s,options,{w,h,crop,focus,size},progress);
+  if(quick)return quick;
   const high=format==='tiff';
   const pixels=high?null:new Uint8ClampedArray(w*h*4);
   const sx=size.w/w,sy=size.h/h;

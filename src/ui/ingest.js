@@ -1,8 +1,10 @@
 import {defaults} from '../core/settings.js';
 import {cleanPhoto} from '../core/storage.js';
-import {WorkerPool,parallelism} from '../core/pool.js';
+import {importSpace} from '../core/import-space.js';
+import {maxProxyBytes,proxyBytes} from '../engine/proxy-data.js';
+import {WorkerPool,batchParallelism} from '../core/pool.js';
 import {referencedFile} from '../core/references.js';
-import {button,bytes,escape,explain,modal,notify,plural} from './common.js';
+import {button,bytes,escape,explain,modal,notify,plural,duration} from './common.js';
 
 const label=id=>'airframes-ingest/'+id;
 const cancelled=()=>new DOMException('Остановлено','AbortError');
@@ -11,15 +13,21 @@ const frame=()=>new Promise(resolve=>{
   if(!document.hidden)requestAnimationFrame(()=>{clearTimeout(timer);resolve();});
 });
 
-async function capacity(files){
-  const info=await navigator.storage?.estimate?.().catch(()=>null);
-  if(!info?.quota)return false;
-  const free=Math.max(0,info.quota-info.usage),total=files.reduce((sum,file)=>sum+file.size,0);
-  if(total>free)throw Error('В каталоге свободно '+bytes(free)+', для оригиналов нужно '+bytes(total)+
-    (window.showDirectoryPicker?'. Подключите папку без копирования.':'. Освободите место или импортируйте часть серии.'));
-  // A linear 640×640 RGBA32F file can take 6.25 MiB. When space is tight
-  // omit this recomputable cache, never the original.
-  return total+files.length*640*640*16>free*.88;
+async function capacity(app,job,files){
+  const [info,profile]=await Promise.all([
+    navigator.storage?.estimate?.().catch(()=>null),app.db.profileSpace?.()
+  ]);
+  let reserved=0;
+  for(const other of app.imports.values())reserved+=other.reserved||0;
+  const total=files.reduce((sum,file)=>sum+file.size,0);
+  const plan=importSpace(total,files.length,info,profile,reserved);
+  if(total>plan.available){
+    const limit=plan.volumeLimited?'На диске профиля с резервом для браузера доступно ':'В каталоге свободно ';
+    throw Error(limit+bytes(plan.available)+', для оригиналов нужно '+bytes(total)+
+      (window.showDirectoryPicker?'. Освободите место или подключите папку без копирования.':'. Освободите место или импортируйте часть серии.'));
+  }
+  job.reserved=total+plan.cache;
+  return plan.cache;
 }
 
 export async function recoverImports(app,rows){
@@ -65,20 +73,33 @@ async function runImport(app,images,folderName,{folder,resume=false}){
   const project=app.project;
   const id=crypto.randomUUID();
   const job={id,title:resume?'Восстановление':folder?'Подключение':'Импорт',total:images.length,
-    done:0,progress:0,cancelled:false,errors:[]};
+    done:0,progress:0,cancelled:false,errors:[],note:'Подготовка файлов'};
+  const started=performance.now();
+  const seconds=()=>Math.max(.001,(performance.now()-started)/1000);
+  const speed=n=>n.toFixed(2).replace('.',',')+' фото/с';
+  let warning='';
+  function updateTime(){
+    if(!job.cancelled){
+      const t=seconds(),fps=job.done/t;
+      job.note=(job.done?speed(fps)+' · осталось '+duration((job.total-job.done)/fps):
+        'Чтение файлов · '+duration(t))+warning;
+    }
+    app.showJobs();
+  }
   app.imports.set(id,job);app.showJobs();
-  const pool=new WorkerPool(Math.min(parallelism,2),'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
+  const timer=setInterval(updateTime,1000);
+  const count=batchParallelism(images,file=>/\.dng$/i.test(file.name)&&file.size<=52*1024**2);
+  const pool=new WorkerPool(count,'Индексация'),drafts=new WorkerPool(1,'Миниатюры');
   // A worker can be closing an OPFS writable. Let that write settle
   // before removal, otherwise a late cache file can outlive its photo.
   job.cancel=()=>{
     job.cancelled=true;job.note='Завершаем запись и очистку…';
     pool.cancelTasks();drafts.close();app.showJobs();
   };
-  let added=[],accepted=0,pendingCards,ready=false;
+  let added=[],accepted=0,pendingCards,ready=false,time;
   try{
-    const noCache=!folder&&!resume&&await capacity(images);
+    let cache=folder||resume?Infinity:await capacity(app,job,images);
     if(job.cancelled)return;
-    if(noCache)job.note='Мало места · без кеша линейных превью';
     if(!resume){
       if(app.page==='detail')app.exitDetail();
       app.board.clearFilter();
@@ -126,7 +147,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
         const p=added[i],file=images[i];
         if(!p.pending||p.thumb||!app.byId(p.id)||/\.(tiff?|png)$/i.test(file.name))continue;
         if(added.length>180&&!app.board.visible.has(p.id))continue;
-        if(i<parallelism&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
+        if(i<pool.count&&!/\.(jpe?g|webp)$/i.test(file.name))continue;
         const draft=await drafts.run('contact',{file}).catch(()=>null);
         if(!draft?.cover||job.cancelled||!p.pending||p.thumb||!app.byId(p.id))continue;
         p.thumb=draft.cover;
@@ -135,11 +156,16 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       }
     }
     pendingCards=previews();
-    if(added.length>parallelism)await frame();
+    if(added.length>pool.count)await frame();
     async function process(){
       while(cursor<added.length&&!job.cancelled){
         const i=queue[cursor++],p=added[i],item=images[i];
         let journal=false,retry=false;
+        // Reserve a full plane for each in-flight decoder. Return the
+        // unused bytes as soon as its actual, lossless size is known.
+        const noCache=cache<maxProxyBytes;
+        if(noCache)warning=' · Мало места, часть превью без кеша';
+        else cache-=maxProxyBytes;
         try{
           p.processing=true;app.board.indexProgress(p);
           const file=folder?await referencedFile(folder.handle,item.path):resume?item.file:item;
@@ -194,8 +220,11 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           }
           if(error.name==='QuotaExceededError')job.cancel();
         }finally{
+          const used=proxyBytes(p.meta?.proxy);
+          if(!noCache)cache+=maxProxyBytes-used;
+          if(job.reserved)job.reserved=Math.max(0,job.reserved-item.size-used);
           job.done++;job.progress=job.done/job.total;
-          app.showJobs();
+          updateTime();
           if(performance.now()-last>320){
             app.survey.invalidate();
             app.headerState();app.saveProject();
@@ -206,6 +235,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     }
     await Promise.all(Array.from({length:Math.min(pool.count,added.length)},process));
   }finally{
+    clearInterval(timer);
     drafts.close();pool.close();
     await pendingCards;
     // Cancellation should be O(number of remaining descriptors), not a
@@ -216,6 +246,12 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     }
     app.photos=app.photos.filter(p=>app.byId(p.id));
     app.board.window.invalidate(true);
+    // Every accepted original and its index are durable at this point.
+    // Publish the numbers when the progress panel closes. Waiting for
+    // layout autosave here can leave a prior batch visible or overwrite
+    // the results of a later import that finishes its layout first.
+    time=seconds();
+    app.lastImport={count:accepted,time,fps:accepted/time,cancelled:job.cancelled};
     app.survey.invalidate();app.imports.delete(id);app.showJobs();
     if(ready&&project===app.project){
       if(app.page==='detail')app.detail.film();
@@ -239,6 +275,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       (job.errors.length>100?'<small>Показаны первые 100 ошибок</small>':'')+'</div>',
       footer:button('close-dialog','','Закрыть','secondary')});
   }else notify((job.cancelled?'Импорт остановлен. Добавлено':resume?'Восстановлено':folder?'Подключено':'Добавлено')+
-    ' · '+plural(accepted),'success',resume?5600:2400);
+    ' · '+plural(accepted)+(accepted>1?' за '+duration(time)+' · '+speed(accepted/time):''),
+    'success',resume||accepted>1?5600:2400);
   return !job.cancelled&&!job.errors.length&&accepted===added.length;
 }

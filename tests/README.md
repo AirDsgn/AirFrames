@@ -2,6 +2,22 @@
 
 Этот каталог нужен для разработки и независимой проверки. **Для обычного запуска редактора Python, npm, Playwright, PyTorch и скачивание моделей не требуются.** Обычный запуск описан в [README](../README.md).
 
+## DNG и автокорректировка в 1.3.0
+
+Из корня проекта выполните проверки после сборки соответствующих редакций. Для генерации DNG понадобятся NumPy, tifffile и Pillow, для интерфейса Playwright и Chromium.
+
+```sh
+node tests/auto_light.mjs
+python tests/dng_parity.py
+python tests/quick_light.py build/checks/light/web
+python tests/quick_light.py build/checks/light/desktop --native
+python tests/quick_light.py build/checks/light/html --html dist/release/AirFrames.html
+```
+
+Первая проверка охватывает шкалу экспозиций, поворот, зеркальное отражение, кроп и смену опорной точки белого. Вторая генерирует 21 DNG и сравнивает каждый отсчёт с обычным путём LibRaw. В третьей реальный интерфейс выбирает два из трёх кадров, запускает коррекцию, отменяет и возвращает правки, открывает сохранённый проект и сравнивает вывод двух путей экспорта. При запуске в WebView2 выполняется сокращённый вариант.
+
+[Сравнение производительности с 1.2.0](../docs/DNG_PERFORMANCE.md)
+
 ## Проверка EXIF и фотосерий в 1.2.0
 
 Команды выполняются из корня проекта, в каталоге результатов остаются только локальные материалы. Для этого набора нужны Node.js 22+, Python 3.12, Playwright с Chromium, Pillow, NumPy, imagecodecs, tifffile и jsonschema из `tests/requirements.txt`. Установите ExifTool в PATH. Для независимого чтения использовалась версия 13.69. В Linux её можно развернуть в отдельной папке при наличии Perl.

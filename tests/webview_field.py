@@ -24,6 +24,7 @@ from camera_level import raw_check
 from restore_parts import directory, open_parts
 from linked_resume import prepare, interrupted
 from overview import check as check_overview
+from quick_light import check as check_light
 
 
 def build_test_window(root, port):
@@ -188,6 +189,7 @@ def verify(p,out):
     interrupted(p,out,hard=True)
     p.evaluate('()=>af.goHome()')
     check_overview(p,out/'overview-inputs')
+    check_light(p,out/'light',quick=True)
     assert not p.evaluate('af.errorLog') and not errors,errors
 
 

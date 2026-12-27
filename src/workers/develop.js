@@ -10,7 +10,8 @@ import {applyXMP} from '../xmp/presets.js';
 import {NeuralEngine} from '../engine/onnx.js';
 import {renderExport} from '../engine/export.js';
 import {crc32} from '../core/archive.js';
-import {writeProxy,readProxy,proxyBound} from '../engine/proxies.js';
+import {writeProxy,readProxy,readProxyPixels,proxyBound} from '../engine/proxies.js';
+import {measureLight,meterKey} from '../engine/light.js';
 import {compareDetail} from '../metadata/visual.js';
 import {contactTile} from '../engine/contact-sheet.js';
 
@@ -62,11 +63,19 @@ async function prepare(data,level,signal) {
   if(!entry.source&&(!small||!entry.board)) {
     const file=await original(data);
     signal({phase:'decoding'});
-    const frame=await decode(file,data.name,{meta:data.meta});
-    if(data.meta?.previewOnly)delete frame.meta.previewOnly;
-    const source=await renderer.gpu.upload(frame);
-    entry.source=source;
-    retained+=source.size+(source.response?.size||0);
+    const source=await decode(file,data.name,{meta:data.meta,compact:true,board:small?proxyBound:0,
+      upload:frame=>renderer.gpu.upload(frame)});
+    if(data.meta?.previewOnly)delete source.meta.previewOnly;
+    // A reduced indexing decode can serve the board only, never a loupe,
+    // colour sampler or export sharing this worker.
+    if(small&&extension(data.name)==='dng'){
+      try{entry.board=renderer.makeProxy(source,proxyBound);}
+      finally{renderer.gpu.destroy(source);}
+      retained+=entry.board.size;
+    }else{
+      entry.source=source;
+      retained+=source.size+(source.response?.size||0);
+    }
   }
   lru.delete(data.id);
   lru.set(data.id,entry);
@@ -153,13 +162,14 @@ async function indexFile(data,signal,check) {
   }
   check();
   renderer??=await createRenderer({lazy:true});
-  const frame=await decode(file,name,{meta});
-  check();
-  signal({phase:'rendering',meta:frame.meta});
-  const src=await renderer.gpu.upload(frame);
+  const src=await decode(file,name,{meta,compact:true,board:proxyBound,upload:frame=>{
+    check();
+    signal({phase:'rendering',meta:frame.meta});
+    return renderer.gpu.upload(frame);
+  }});
   let proxy;
   try {
-    const state=defaults(frame.meta);
+    const state=defaults(src.meta);
     // Report only completed stripes. A fence confirms their GPU work,
     // the final readback in writeProxy confirms the remaining rows.
     let mark=0;
@@ -169,11 +179,13 @@ async function indexFile(data,signal,check) {
       mark=step;signal({phase:'rows',rows,height});
     });
     check();
-    frame.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy);
+    const pixels=renderer.gpu.read(proxy);
+    const lightMeter=measureLight({pixels,w:proxy.w,h:proxy.h},state,src.meta);
+    src.meta.proxy=data.linked||data.noCache?null:await writeProxy(data.id,renderer.gpu,proxy,pixels);
     check();
     signal({phase:'rows',rows:proxy.h,height:proxy.h});
     const thumb=await thumbnail(proxy,state);
-    return {meta:frame.meta,state,thumb,tile:await contactTile(thumb)};
+    return {meta:src.meta,state,lightMeter,thumb,tile:await contactTile(thumb)};
   } finally {renderer.gpu.destroy(src);renderer.gpu.destroy(proxy);renderer.gpu.trim(16*1024**2);}
 }
 async function work(kind,data,signal,check) {
@@ -192,6 +204,25 @@ async function work(kind,data,signal,check) {
     return {retained};
   }
   if(kind==='index')return await indexFile(data,signal,check);
+  if(kind==='meter'){
+    // Old catalogs can reuse the ungraded 1.2 preview without a GPU or a
+    // full decode. Linked folders have no such file: meter the original.
+    const saved=await readProxyPixels(data);
+    check();
+    if(saved)return measureLight(saved,data.state,data.meta);
+    // A linked file can still have a provisional camera white. prepare()
+    // resolves it in its worker copy. Both keys describe the same edit,
+    // before and after the inspector receives the camera calibration.
+    const catalogKey=data.meta.previewOnly?meterKey(data.state,data.meta):null;
+    renderer??=await createRenderer({lazy:true});
+    try{
+      const proxy=await prepare(data,'board',signal);
+      check();
+      const reading=measureLight({pixels:renderer.gpu.read(proxy),w:proxy.w,h:proxy.h},data.state,proxy.meta);
+      if(catalogKey&&catalogKey!==reading.key)reading.catalogKey=catalogKey;
+      return reading;
+    }finally{evict(data.id);renderer.gpu.trim(16*1024**2);}
+  }
   renderer??=await createRenderer({lazy:true});
   const gpu=renderer.gpu;
   if(kind==='graphics')return true;
@@ -299,7 +330,7 @@ async function perform(kind,payload,signal,check) {
       return value;
     } catch(error) {
       if(!await discardLostContext() || attempt || error.name==='AbortError' ||
-        !['render','cover','presets','pick','thumbnail','stats'].includes(kind)) throw error;
+        !['render','cover','presets','pick','thumbnail','meter','stats'].includes(kind)) throw error;
     }
   }
 }

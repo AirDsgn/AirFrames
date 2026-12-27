@@ -1,7 +1,10 @@
 // AirFrames high-depth input. All allocations belong to a single decoder worker.
 #include <emscripten.h>
+// The pinned LibRaw headers expose the lossless scan methods to this reader.
+#define LIBRAW_LIBRARY_BUILD
 #include <libraw/libraw.h>
 #include "file_stream.hpp"
+#include "dng_stream.hpp"
 #include <lcms2.h>
 #include <png.h>
 #include <tiffio.h>
@@ -16,10 +19,14 @@
 
 namespace {
 using Pixel = std::array<uint16_t, 4>;
-std::unique_ptr<LibRaw> raw;
+// The default public decode still returns interleaved RGBA16. The worker
+// can ask for a compact single plane, or for a small *index only* image.
+enum DecodeFlags { Half = 1, CompactDNG = 2, BoardPreview = 4 };
+std::unique_ptr<FrameReader> raw;
 std::vector<Pixel> rgb;
+std::vector<std::array<float,4>> reduced;
 std::string strings[7];
-float meta[45]{};
+float meta[48]{};
 constexpr size_t pixelLimit = 120000000;
 bool valid(uint32_t w, uint32_t h) {
     return w && h && w <= 65535 && h <= 65535 && size_t(w) <= pixelLimit / h;
@@ -115,8 +122,51 @@ uint8_t *indexPreview(int size) {
     return bytes;
 }
 
-uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
-    raw = std::make_unique<LibRaw>();
+// A one-channel DNG has no mosaic to interpolate and all four white-balance
+// coefficients are unity. Keep LibRaw's unpacker, linearization tables,
+// crop, margin and black-level adjustment, then apply the same float scale,
+// truncation and saturation as scale_colors_loop in one forward scan.
+// On any other layout dcraw_process starts from the saved rawdata again.
+uint16_t *monoPlane(const libraw_raw_inset_crop_t &crop,int dx,int dy) {
+    auto &d = raw->imgdata;
+    if (!d.idata.dng_version || d.idata.filters || d.idata.colors != 1 ||
+        !d.rawdata.raw_image || d.rawdata.float_image ||
+        d.rawdata.ioparams.zero_is_bad || d.rawdata.ioparams.fuji_width)
+        return nullptr;
+    raw->raw2image_start();
+    raw->adjust_bl();
+    const auto &s=d.sizes;
+    const auto &c=d.color;
+    // LibRaw applies a repeating black map only when BOTH dimensions
+    // are present. Some monochrome PEF/DNGs report an empty 1×0 map.
+    if ((c.cblack[4] && c.cblack[5]) || c.cblack[0]>65535 ||
+        c.maximum<=c.black || c.maximum>65535 || s.pixel_aspect!=1 ||
+        !valid(s.raw_width,s.raw_height) || s.raw_pitch%2 ||
+        s.raw_pitch/2<s.raw_width || s.raw_pitch/2>pixelLimit/s.raw_height ||
+        s.left_margin+s.width>s.raw_width || s.top_margin+s.height>s.raw_height) return nullptr;
+    const auto [left,top,w,h]=activeFrame(s,crop,dx,dy,false);
+    if (!valid(w,h)) return nullptr;
+    auto *plane=d.rawdata.raw_image;
+    const float mul=65535.f / (c.maximum-c.black);
+    const unsigned black=c.cblack[0];
+    for (unsigned y=0; y<h; ++y) {
+        const auto *row=plane+size_t(y+top+s.top_margin)*(s.raw_pitch/2)+left+s.left_margin;
+        auto *dst=plane+size_t(y)*w;
+        for (unsigned x=0; x<w; ++x) {
+            unsigned value=row[x];
+            dst[x]=uint16_t(std::min(65535.f,float(value>black?value-black:0u)*mul));
+        }
+    }
+    meta[0]=w; meta[1]=h; meta[12]=2.f;
+    meta[13]=meta[17]=meta[21]=1.f;
+    meta[36]=left; meta[37]=top; meta[38]=s.left_margin; meta[39]=s.top_margin;
+    meta[45]=1;
+    return plane;
+}
+
+uint16_t *camera(uint8_t *bytes, size_t length, int flags) {
+    bool half=flags & Half;
+    raw = std::make_unique<FrameReader>();
     auto &d = raw->imgdata;
     auto &p = d.params;
     // Keep balanced camera RGB. Converting through LibRaw's 16-bit sRGB output
@@ -143,7 +193,8 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
     // the black margins have already been removed from imgdata.image.
     const int dx = int(crop.cleft) - int(s.left_margin);
     const int dy = int(crop.ctop) - int(s.top_margin);
-    rc = raw->unpack();
+    rc = raw->unpackFrame(bytes,length,flags&(CompactDNG|BoardPreview));
+    meta[41]=raw->fastScan;
     if (rc) return fail(LibRaw::strerror(rc));
     // A single photosite channel has no colour balance. LibRaw's fallback
     // estimates a very small multiplier from the lone populated plane when
@@ -157,13 +208,43 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
     }
     if (!meta[2] && c.raw_bps) meta[2] = c.raw_bps;
     if (!meta[2] && c.maximum) meta[2] = std::ceil(std::log2(double(c.maximum) + 1));
+    if (!half && (flags & CompactDNG)) {
+        if (auto *plane=monoPlane(crop,dx,dy)) return plane;
+    }
+    // A board card needs only 640 pixels. Bin a conventional 2x2 CFA in
+    // LibRaw before averaging it down. Never use this path for an export,
+    // the loupe or a native preview. Preserve the full crop for the catalog.
+    const auto full=activeFrame(s,crop,dx,dy,false);
+    const unsigned pattern=d.idata.filters;
+    const bool bin=!half && (flags & BoardPreview) && d.idata.dng_version &&
+        d.idata.colors==3 && d.idata.filters>1000 && d.rawdata.raw_image &&
+        standardBayer(pattern) &&
+        !d.rawdata.ioparams.fuji_width && s.pixel_aspect==1 &&
+        c.cam_mul[0]>0 && c.cam_mul[1]>0 && c.cam_mul[2]>0 &&
+        !(1 & (full.width|full.height|full.left|full.top|s.width|s.height)) &&
+        std::max(full.width,full.height)>=1920;
+    if (bin) {
+        p.half_size=1;
+        half=true;
+    }
+    if ((flags & CompactDNG) && !half && d.idata.dng_version && d.idata.colors==3 &&
+        standardBayer(pattern) && !d.rawdata.ioparams.fuji_width)
+        raw->enableBayer();
     rc = raw->dcraw_process();
+    meta[42]=raw->fastBayer;
     if (rc) return fail(LibRaw::strerror(rc));
     const auto [left,top,w,h] = activeFrame(s,crop,dx,dy,half);
     if (!valid(w,h) || !d.image) return fail("Invalid LibRaw output");
     meta[0] = w; meta[1] = h;
     meta[36] = left; meta[37] = top;
     meta[38] = s.left_margin; meta[39] = s.top_margin;
+    if (bin) {
+        if (w*2!=full.width || h*2!=full.height ||
+            left*2!=full.left || top*2!=full.top)
+            return fail("Unsupported CFA preview geometry");
+        meta[36]=full.left;meta[37]=full.top;
+        meta[46]=full.width;meta[47]=full.height;
+    }
     // Scene-referred diffuse white = 50% of the usable green photosite range.
     // No auto-brightness or content-dependent scale.
     meta[12] = 2.f / (c.pre_mul[1] > .001f ? c.pre_mul[1] : 1.f);
@@ -186,6 +267,40 @@ uint16_t *camera(uint8_t *bytes, size_t length, bool half) {
         for (unsigned y=0; y<h; ++y)
             std::memmove(d.image+y*w, d.image+(y+top)*s.width+left, w*sizeof(Pixel));
     return &d.image[0][0];
+}
+
+// Exact sensor-pixel area weights. Keep the ungraded camera samples in
+// float until the normal GPU matrix and orientation pass. Computing this
+// while the plane is resident avoids uploading 200 MB for a 640 px card.
+template<int stride>
+float *reduceCamera(const uint16_t *src, unsigned w, unsigned h) {
+    const unsigned width=meta[0], height=meta[1];
+    if (!w || !h || w>width || h>height || w>1024 || h>1024) return nullptr;
+    reduced.assign(w*h,{});
+    const double norm=1./(65535.*width*height);
+    constexpr int channels=stride==1?1:3;
+    for (unsigned y=0; y<h; ++y) {
+        const unsigned low=y*height,high=low+height;
+        for (unsigned row=low/h; row*h<high; ++row) {
+            const auto *line=src+size_t(row)*width*stride;
+            const unsigned dy=std::min(high,(row+1)*h)-std::max(low,row*h);
+            for (unsigned x=0; x<w; ++x) {
+                const unsigned lo=x*width, hi=lo+width;
+                const unsigned a=lo/w,b=(hi-1)/w;
+                unsigned sums[channels]{};
+                for (unsigned k=a+1;k<b;++k)
+                    for(int c=0;c<channels;++c)sums[c]+=line[k*stride+c];
+                for(int c=0;c<channels;++c) {
+                    // One row's numerator never exceeds 65535 * width.
+                    unsigned sum=sums[c]*w + line[a*stride+c]*(std::min(hi,(a+1)*w)-lo);
+                    if (b>a) sum+=line[b*stride+c]*(hi-b*w);
+                    reduced[y*w+x][c]+=float(double(sum)*dy*norm);
+                }
+            }
+        }
+    }
+    if constexpr (stride==1) for(auto &px:reduced)px[1]=px[2]=px[0];
+    return reduced.front().data();
 }
 
 struct Bytes {
@@ -404,6 +519,15 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE void release_image() {
     raw.reset();
     std::vector<Pixel>().swap(rgb);
+    decltype(reduced)().swap(reduced);
+}
+EMSCRIPTEN_KEEPALIVE float *camera_proxy(unsigned w,unsigned h) {
+    if(!raw)return nullptr;
+    try {
+        if(meta[45]==1)return reduceCamera<1>(raw->imgdata.rawdata.raw_image,w,h);
+        if(raw->imgdata.image)return reduceCamera<4>(&raw->imgdata.image[0][0],w,h);
+    }catch(...){return nullptr;}
+    return nullptr;
 }
 EMSCRIPTEN_KEEPALIVE const char *description(int i) {
     return i >= 0 && i < 7 ? strings[i].c_str() : "";
@@ -424,12 +548,12 @@ EMSCRIPTEN_KEEPALIVE uint8_t *index_preview(int size) {
     catch (...) { return nullptr; }
 }
 EMSCRIPTEN_KEEPALIVE float *image_info() { return meta; }
-EMSCRIPTEN_KEEPALIVE uint16_t *decode_image(int kind, uint8_t *bytes, size_t length, int half) {
+EMSCRIPTEN_KEEPALIVE uint16_t *decode_image(int kind, uint8_t *bytes, size_t length, int flags) {
     release_image();
     std::fill(std::begin(meta),std::end(meta),0.f);
     for (auto &s : strings) s.clear();
     try {
-        if (kind == 1) return camera(bytes,length,half);
+        if (kind == 1) return camera(bytes,length,flags);
         if (kind == 2) return tiffImage(bytes,length);
         if (kind == 3) return pngImage(bytes,length);
         return fail("Unsupported input");

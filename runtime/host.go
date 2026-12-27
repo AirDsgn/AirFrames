@@ -66,6 +66,15 @@ func editorHandler(port int) http.HandlerFunc {
 		if name == "" {
 			name = "index.html"
 		}
+		// Only an explicit same-origin request from the editor can read the
+		// coarse storage hint. No path, profile name or file is exposed.
+		if name == "index.html" && r.Method == http.MethodHead &&
+			r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("X-AirFrames-Space") == "1" {
+			if available, err := profileFreeBytes(); err == nil {
+				w.Header().Set("X-AirFrames-Free-MiB", strconv.FormatUint(available/(16<<20)*16, 10))
+				w.Header().Set("Cache-Control", "no-store")
+			}
+		}
 		typ, allowed := fileTypes[path.Ext(name)]
 		if !allowed || !fs.ValidPath(name) || strings.ContainsAny(name, "\\:\x00") {
 			http.NotFound(w, r)

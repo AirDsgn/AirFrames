@@ -1,5 +1,6 @@
 import {embeddedProfile,readResponse,inspectProfile} from './icc.js';
 import {asShotKelvin} from './math.js';
+import {fitSize} from './geometry.js';
 import makeDecoder from '../../wasm/libraw.mjs';
 import {thumbnail} from '../../wasm/exifr.mjs';
 import {readMetadata} from '../metadata/read.js';
@@ -97,7 +98,9 @@ export async function rawCard(file,inputs){
   }
 }
 
-export async function decode(file,name=file.name,{half=false,meta=null}={}) {
+// Workers serialize decodes. An upload callback consumes the borrowed WASM
+// view before release_image. Other callers always get their own pixel buffer.
+export async function decode(file,name=file.name,{half=false,meta=null,compact=false,board=0,upload=null}={}) {
   const ext=extension(name), raw=rawTypes.includes(ext);
   const kind=raw?1:['tiff','tif'].includes(ext)?2:ext==='png'?3:0;
   if (!fileTypes.includes(ext)) throw new Error('Формат не поддерживается · '+ext);
@@ -114,22 +117,29 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
     const bitmap=await createImageBitmap(file,{imageOrientation:'from-image',premultiplyAlpha:'none',
       colorSpaceConversion:transform?'none':'default'});
     const {width,height}=bitmap;
-    return {bitmap,w:width,h:height,orientation:1,...transform,meta:{...common,width,height,bits:8,
+    const frame={bitmap,w:width,h:height,orientation:1,...transform,meta:{...common,width,height,bits:8,
       icc:!!payload,profile,iccMode:transform?'matrix':payload?'browser':null,codec:'Browser · '+(jpeg?'JPEG':'WebP')}};
+    return upload?upload(frame):frame;
   }
   const [d,bytes]=await Promise.all([getDecoder(),file.arrayBuffer()]);
   const ptr=d._malloc(bytes.byteLength);
   if(!ptr) throw new Error('Недостаточно памяти для декодирования');
   try {
     d.HEAPU8.set(new Uint8Array(bytes),ptr);
-    const pixels=d._decode_image(kind,ptr,bytes.byteLength,Number(half));
+    const index=ext==='dng'&&!half&&board>0&&board<=1024;
+    const flags=Number(half)|(compact&&ext==='dng'?2:0)|(index?4:0);
+    let pixels=d._decode_image(kind,ptr,bytes.byteLength,flags);
+    // Unusual camera geometry may not support 2×2 indexing. Always retry
+    // with the ordinary LibRaw path, never with the camera JPEG.
+    if(!pixels&&(flags&6))pixels=d._decode_image(kind,ptr,bytes.byteLength,0);
     if(!pixels) throw new Error((raw?'LibRaw':ext.toUpperCase())+' · '+text(d,0));
     const ix=d._image_info()/4;
-    const a=d.HEAPF32.subarray(ix,ix+41);
+    const a=d.HEAPF32.slice(ix,ix+48);
     const [w,h,bits,flip]=a;
     const [white,black,sensorW,sensorH,scale]=a.subarray(8);
     const orientation=kind===3?inputs.orientation||1:flip||1;
-    const width=orientation>=5?h:w,height=orientation>=5?w:h;
+    const nativeW=a[46]||w,nativeH=a[47]||h;
+    const width=orientation>=5?nativeH:nativeW,height=orientation>=5?nativeW:nativeH;
     const metadata={...common,width,height,bits,orientation,icc:a[23]===1||a[23]===2,profile:text(d,5),
       iccMode:a[23]===3?'chrm':a[23]===2?'matrix':a[23]===1?'clut':a[23]<0?'unreadable':null,
       codec:raw?'LibRaw '+text(d,4):kind===2?'libtiff 4.7.1':'libpng 1.6.55'};
@@ -151,9 +161,23 @@ export async function decode(file,name=file.name,{half=false,meta=null}={}) {
       metadata.kelvin=meta.kelvin;
       metadata.calibration=meta.codec;
     }
-    return {w,h,orientation,scale,gamma:a[22],raw,matrix:metadata.matrix,meta:metadata,
-      ...(a[23]>=2?readResponse(d,65536):{}),
-      pixels:d.HEAPU16.slice(pixels/2,pixels/2+w*h*4)};
+    const frame={w,h,orientation,scale,gamma:a[22],raw,matrix:metadata.matrix,meta:metadata,
+      ...(a[23]>=2?readResponse(d,65536):{})};
+    if(index&&Math.max(w,h)>board){
+      const size=fitSize(nativeW,nativeH,board);
+      const view=d._camera_proxy(size.w,size.h);
+      if(view){
+        Object.assign(frame,size);
+        frame.pixels=d.HEAPF32.subarray(view/4,view/4+size.w*size.h*4);
+      }
+    }
+    if(!frame.pixels){
+      frame.monoPlane=a[45]===1;
+      frame.pixels=d.HEAPU16.subarray(pixels/2,pixels/2+w*h*(frame.monoPlane?1:4));
+    }
+    if(upload)return await upload(frame);
+    frame.pixels=frame.pixels.slice();
+    return frame;
   } finally {
     d._release_image();
     d._free(ptr);

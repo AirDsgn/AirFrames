@@ -101,6 +101,8 @@ export class Inspector {
         const name=id==='mixer'&&s.ConvertToGrayscale?'Ч/Б микшер':label;
         return '<details class="adjust-group" data-section="'+id+'" '+(this.opened.has(id)?'open':'')+'>'+
           '<summary>'+icon('chevron-right',15,'fold')+'<span>'+name+'</span><i class="dirty" hidden></i><span class="grow"></span>'+
+          (id==='tone'?button('auto-light','sparkles','Автокорректировка','auto-light',
+            'data-hint-above data-hint="Свет для каждого кадра отдельно. Контраст сохранится."',14):'')+
           button('i-reset-'+id,'rotate-ccw','Сбросить · '+name,'iconbtn','',14)+'</summary>'+
           '<div class="group-content">'+this.groupContent(id)+'</div></details>';
       }).join('');
@@ -136,7 +138,7 @@ export class Inspector {
         if(el.open) this.opened.add(el.dataset.section);
         else this.opened.delete(el.dataset.section);
       };
-      $('summary button',el).onclick=e=>e.preventDefault();
+      for(const button of $$('summary button',el))button.onclick=e=>e.preventDefault();
     }
     this.dirtyState();
     this.dependents();
@@ -173,7 +175,7 @@ export class Inspector {
     for(const el of $$('.adjust-group',this.root)){
       const changed=sectionKeys[el.dataset.section].some(k=>JSON.stringify(this.s[k])!==JSON.stringify(initial[k]));
       $('.dirty',el).hidden=!changed;
-      $('summary button',el).disabled=!changed;
+      $('summary .iconbtn',el).disabled=!changed;
     }
   }
   write(changes,finish) {
