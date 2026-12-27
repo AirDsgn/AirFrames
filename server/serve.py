@@ -3,6 +3,8 @@ from argparse import ArgumentParser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import os
+import shutil
 import sys
 import threading
 import webbrowser
@@ -21,13 +23,20 @@ class Assets(SimpleHTTPRequestHandler):
                       ".onnx": "application/octet-stream", ".icc": "application/vnd.iccprofile"}
 
     def end_headers(self):
+        hint = getattr(self, "space_hint", False)
+        if hint:
+            try:
+                root = (os.environ.get("LOCALAPPDATA") if os.name == "nt" else None) or Path.home()
+                self.send_header("X-AirFrames-Free-MiB", str(shutil.disk_usage(root).free // (16 << 20) * 16))
+            except (OSError, RuntimeError):
+                pass
         for key, value in {
             "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Embedder-Policy": "require-corp",
             "Cross-Origin-Resource-Policy": "same-origin",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store" if hint else "no-cache",
             "Content-Security-Policy": (
                 "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
                 "worker-src 'self' blob:; img-src 'self' blob: data:; "
@@ -41,12 +50,16 @@ class Assets(SimpleHTTPRequestHandler):
         return self.send_error(404)
 
     def send_head(self):
+        self.space_hint = False
         path = Path(self.translate_path(self.path)).resolve()
         if self.headers.get("Host", "").lower() not in {
             f"localhost:{self.server.server_port}",f"127.0.0.1:{self.server.server_port}"}:
             return self.send_error(403)
         if path not in FILES and path != ROOT:
             return self.send_error(404)
+        self.space_hint = (self.command == "HEAD" and self.path in ("/", "/index.html")
+                           and self.headers.get("Sec-Fetch-Site") == "same-origin"
+                           and self.headers.get("X-AirFrames-Space") == "1")
         return super().send_head()
 
     def log_request(self, code="-", size="-"):

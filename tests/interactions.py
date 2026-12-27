@@ -113,9 +113,10 @@ def index():
         const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()))).map(x=>x.toString(16).padStart(2,'0')).join('');
         const proxy=await (await af.db.proxies.getFileHandle(photo.id)).getFile();
         const floats=new Float32Array(await proxy.arrayBuffer());
+        const stride={rgba32f:4,rgb32f:3,r32f:1}[photo.meta.proxy.format];
         let peak=0,above=0;
-        for(let i=0;i<floats.length;i+=4){
-          let v=Math.max(floats[i],floats[i+1],floats[i+2]);
+        for(let i=0;i<floats.length;i+=stride){
+          let v=stride===1?floats[i]:Math.max(floats[i],floats[i+1],floats[i+2]);
           peak=Math.max(peak,v);if(v>1)above++;
         }
         profiles.push({name:photo.name,meta:photo.meta,sha256,peak,above,bytes:proxy.size});
@@ -125,7 +126,8 @@ def index():
     data['storage']=proof
     for v in proof:
         spec=v['meta']['proxy']
-        assert spec['format']=='rgba32f' and v['bytes']==spec['w']*spec['h']*16,v
+        channels={'rgba32f':4,'rgb32f':3,'r32f':1}[spec['format']]
+        assert v['bytes']==spec['w']*spec['h']*channels*4,v
         src=arw if v['name']==arw.name else folder/v['name']
         assert hashlib.sha256(src.read_bytes()).hexdigest()==v['sha256']
         if v['name'] in ['range.dng',arw.name]:assert v['above']>100,v

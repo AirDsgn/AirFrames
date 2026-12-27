@@ -48,11 +48,14 @@ def export(p, mode, fmt, comparison=False):
     }""",[mode,fmt,comparison])
 
 
-def check(p,out,quick=False):
+def check(p,out,quick=False,standalone=False):
     out.mkdir(parents=True,exist_ok=True)
     attach(p)
     if p.evaluate('!!af.project'):p.evaluate('()=>af.goHome()')
     p.evaluate("()=>af.createProject('Автоматический свет')")
+    if not standalone:
+        free=p.evaluate("()=>af.db.profileSpace()")
+        assert isinstance(free,int) and free>=0 and free%(16*1024**2)==0,free
     paths=[dng(out/'low.dng',3888,2592,1300),dng(out/'high.dng',960,640,16000,True)]
     untouched=out/'third.jpg'
     Image.new('RGB',(320,240),(186,101,23)).save(untouched)
@@ -74,6 +77,15 @@ def check(p,out,quick=False):
     assert report and report['count']==3 and report['time']>0 and report['fps']>0,report
     assert p.evaluate('af.lastImport')==report
     assert p.evaluate('af.photos.every(x=>x.lightMeter.ev.length===9&&x.lightMeter.key==="full")')
+    assert p.evaluate("""async()=>{
+        for(const [i,x] of af.photos.entries()){
+            const spec=x.meta.proxy;
+            const file=af.db.proxies?await(await af.db.proxies.getFileHandle(x.id)).getFile():
+                await af.db.binary('linear',x.id);
+            if(spec.format!==(i<2?'r32f':'rgba32f')||file.size!==spec.w*spec.h*(i<2?4:16))return false;
+        }
+        return true;
+    }""")
     p.evaluate("""()=>{
         for(const [i,x] of af.photos.entries())x.state={...x.state,Contrast2012:[21,-11,7][i],
           Exposure2012:.42,Highlights2012:-21,Shadows2012:19,Whites2012:-15,Blacks2012:12};
@@ -200,4 +212,4 @@ if __name__=='__main__':
     parser.add_argument('--html',type=Path)
     opts=parser.parse_args()
     with portable(opts.html) if opts.html else editor(opts.native) as page:
-        check(page,opts.out)
+        check(page,opts.out,standalone=bool(opts.html))

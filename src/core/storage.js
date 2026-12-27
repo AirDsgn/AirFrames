@@ -167,6 +167,18 @@ export class Catalog {
       throw error;
     }
   }
+  // The loopback host can see the usual profile volume. storage.estimate()
+  // alone can report a fixed 10 GiB available even on a nearly full disk.
+  async profileSpace(){
+    if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return null;
+    try{
+      const res=await fetch('/',{method:'HEAD',mode:'same-origin',cache:'no-store',
+        headers:{'X-AirFrames-Space':'1'},signal:AbortSignal.timeout(1500)});
+      const hint=res.headers.get('X-AirFrames-Free-MiB');
+      if(res.ok&&hint&&/^\d+$/.test(hint))return Number(hint)*1024**2;
+    }catch{/* A static host may not implement disk hints. */}
+    return null;
+  }
   async original(id) {
     const handle=await this.originals.getFileHandle(id);
     return handle.getFile();

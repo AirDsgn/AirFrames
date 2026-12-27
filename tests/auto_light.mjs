@@ -2,6 +2,8 @@
 import {strict as assert} from 'node:assert';
 import {defaults,lightOnly,numberInRange} from '../src/core/settings.js';
 import {autoKeys,autoLight,measureLight,meterKey,validMeter} from '../src/engine/light.js';
+import {packDNG,unpackLinear} from '../src/engine/proxy-data.js';
+import {importSpace,profileReserve} from '../src/core/import-space.js';
 
 const meta={width:480,height:320,raw:true,kelvin:5300};
 const original=defaults(meta);
@@ -58,3 +60,32 @@ for(let ev=-8;ev<=2;ev+=.5){
   assert.deepEqual(autoLight(meter({...state,...patch}),state.Contrast2012),patch);
 }
 console.log('PASS metering, crop, rotation, white reference, EV sweep, five keys, repeatability');
+
+// Below black, above display white, subnormal values, a single different
+// component and non-opaque alpha must all survive without quantisation.
+for(const [format,rgb] of [
+  ['r32f',[-.1,-.1,-.1,1, 6.25,6.25,6.25,1, 2**-144,2**-144,2**-144,1]],
+  ['rgb32f',[0,0,0,1, 4,4,4,1, .5,.5,.5+2**-24,1]],
+  ['rgb32f',[0,-0,0,1, 2,2,2,1]],
+  ['rgba32f',[.01,.01,.01,1, .42,.34,7,.5]]
+]){
+  const input=Float32Array.from(rgb),before=new Uint32Array(input.buffer.slice(0));
+  const packed=packDNG(input);
+  assert.equal(packed.format,format);
+  const buffer=packed.bytes.buffer;
+  const output=unpackLinear(buffer,format,rgb.length/4);
+  assert.deepEqual(new Uint32Array(output.buffer),before);
+  assert.deepEqual(new Uint32Array(input.buffer),before);
+  assert.equal(unpackLinear(buffer.slice(0,-1),format,rgb.length/4),null);
+}
+assert.equal(unpackLinear(new ArrayBuffer(16),'invalid',1),null);
+console.log('PASS lossless DNG previews, old RGBA, mono, colour, alpha and invalid lengths');
+
+const GiB=1024**3, apparent={usage:0,quota:10*GiB};
+const packed=importSpace(6382251684,189,apparent,9123360768);
+assert(packed.cache>=383063040&&packed.cache<825569280);
+assert.equal(importSpace(2*GiB,6,apparent,profileReserve).available,0);
+assert.equal(importSpace(GiB,6,{quota:3*GiB,usage:2*GiB},20*GiB).cache,0);
+assert.equal(importSpace(2*GiB,6,apparent,null,GiB).available,9*GiB);
+assert.equal(importSpace(2*GiB,6,null,undefined).available,Infinity);
+console.log('PASS volume reserve, virtual quota, compact budget, concurrent imports and file mode');

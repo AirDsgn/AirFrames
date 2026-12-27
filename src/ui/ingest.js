@@ -1,5 +1,7 @@
 import {defaults} from '../core/settings.js';
 import {cleanPhoto} from '../core/storage.js';
+import {importSpace} from '../core/import-space.js';
+import {maxProxyBytes,proxyBytes} from '../engine/proxy-data.js';
 import {WorkerPool,batchParallelism} from '../core/pool.js';
 import {referencedFile} from '../core/references.js';
 import {button,bytes,escape,explain,modal,notify,plural,duration} from './common.js';
@@ -11,15 +13,21 @@ const frame=()=>new Promise(resolve=>{
   if(!document.hidden)requestAnimationFrame(()=>{clearTimeout(timer);resolve();});
 });
 
-async function capacity(files){
-  const info=await navigator.storage?.estimate?.().catch(()=>null);
-  if(!info?.quota)return false;
-  const free=Math.max(0,info.quota-info.usage),total=files.reduce((sum,file)=>sum+file.size,0);
-  if(total>free)throw Error('В каталоге свободно '+bytes(free)+', для оригиналов нужно '+bytes(total)+
-    (window.showDirectoryPicker?'. Подключите папку без копирования.':'. Освободите место или импортируйте часть серии.'));
-  // A linear 640×640 RGBA32F file can take 6.25 MiB. When space is tight
-  // omit this recomputable cache, never the original.
-  return total+files.length*640*640*16>free*.88;
+async function capacity(app,job,files){
+  const [info,profile]=await Promise.all([
+    navigator.storage?.estimate?.().catch(()=>null),app.db.profileSpace?.()
+  ]);
+  let reserved=0;
+  for(const other of app.imports.values())reserved+=other.reserved||0;
+  const total=files.reduce((sum,file)=>sum+file.size,0);
+  const plan=importSpace(total,files.length,info,profile,reserved);
+  if(total>plan.available){
+    const limit=plan.volumeLimited?'На диске профиля с резервом для браузера доступно ':'В каталоге свободно ';
+    throw Error(limit+bytes(plan.available)+', для оригиналов нужно '+bytes(total)+
+      (window.showDirectoryPicker?'. Освободите место или подключите папку без копирования.':'. Освободите место или импортируйте часть серии.'));
+  }
+  job.reserved=total+plan.cache;
+  return plan.cache;
 }
 
 export async function recoverImports(app,rows){
@@ -90,9 +98,8 @@ async function runImport(app,images,folderName,{folder,resume=false}){
   };
   let added=[],accepted=0,pendingCards,ready=false,time;
   try{
-    const noCache=!folder&&!resume&&await capacity(images);
+    let cache=folder||resume?Infinity:await capacity(app,job,images);
     if(job.cancelled)return;
-    if(noCache)warning=' · Мало места, без кеша линейных превью';
     if(!resume){
       if(app.page==='detail')app.exitDetail();
       app.board.clearFilter();
@@ -154,6 +161,11 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       while(cursor<added.length&&!job.cancelled){
         const i=queue[cursor++],p=added[i],item=images[i];
         let journal=false,retry=false;
+        // Reserve a full plane for each in-flight decoder. Return the
+        // unused bytes as soon as its actual, lossless size is known.
+        const noCache=cache<maxProxyBytes;
+        if(noCache)warning=' · Мало места, часть превью без кеша';
+        else cache-=maxProxyBytes;
         try{
           p.processing=true;app.board.indexProgress(p);
           const file=folder?await referencedFile(folder.handle,item.path):resume?item.file:item;
@@ -208,6 +220,9 @@ async function runImport(app,images,folderName,{folder,resume=false}){
           }
           if(error.name==='QuotaExceededError')job.cancel();
         }finally{
+          const used=proxyBytes(p.meta?.proxy);
+          if(!noCache)cache+=maxProxyBytes-used;
+          if(job.reserved)job.reserved=Math.max(0,job.reserved-item.size-used);
           job.done++;job.progress=job.done/job.total;
           updateTime();
           if(performance.now()-last>320){
