@@ -88,7 +88,7 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     job.cancelled=true;job.note='Завершаем запись и очистку…';
     pool.cancelTasks();drafts.close();app.showJobs();
   };
-  let added=[],accepted=0,pendingCards,ready=false;
+  let added=[],accepted=0,pendingCards,ready=false,time;
   try{
     const noCache=!folder&&!resume&&await capacity(images);
     if(job.cancelled)return;
@@ -231,6 +231,12 @@ async function runImport(app,images,folderName,{folder,resume=false}){
     }
     app.photos=app.photos.filter(p=>app.byId(p.id));
     app.board.window.invalidate(true);
+    // Every accepted original and its index are durable at this point.
+    // Publish the numbers when the progress panel closes. Waiting for
+    // layout autosave here can leave a prior batch visible or overwrite
+    // the results of a later import that finishes its layout first.
+    time=seconds();
+    app.lastImport={count:accepted,time,fps:accepted/time,cancelled:job.cancelled};
     app.survey.invalidate();app.imports.delete(id);app.showJobs();
     if(ready&&project===app.project){
       if(app.page==='detail')app.detail.film();
@@ -247,8 +253,6 @@ async function runImport(app,images,folderName,{folder,resume=false}){
       await app.saves.flush();
     }
   }
-  const time=seconds();
-  app.lastImport={count:accepted,time,fps:accepted/time,cancelled:job.cancelled};
   if(job.errors.length){
     for(const error of job.errors.slice(0,100))app.errorLog.push(error);
     modal({title:'Не удалось импортировать · '+job.errors.length,body:'<div class="modal-copy column">'+

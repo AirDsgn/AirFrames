@@ -56,10 +56,23 @@ def check(p,out,quick=False):
     paths=[dng(out/'low.dng',3888,2592,1300),dng(out/'high.dng',960,640,16000,True)]
     untouched=out/'third.jpg'
     Image.new('RGB',(320,240),(186,101,23)).save(untouched)
+    # Read the report at the exact point the import indicator is hidden.
+    # A slow layout autosave must never expose the previous batch here.
+    p.evaluate("""()=>{
+        const panel=document.querySelector('#jobs');
+        const observer=new MutationObserver(()=>{
+            if(!panel.hidden||af.photos.length!==3||af.imports.size)return;
+            window.reportWhenHidden=af.lastImport;
+            observer.disconnect();
+        });
+        observer.observe(panel,{attributeFilter:['hidden']});
+    }""")
     p.locator('#files').set_input_files([*paths,untouched])
     ready(p,'af.photos.length===3&&!af.imports.size||af.errorLog.length',100)
     assert not p.evaluate('af.errorLog'),p.evaluate('af.errorLog')
-    assert p.evaluate('af.lastImport.count===3&&af.lastImport.time>0&&af.lastImport.fps>0')
+    report=p.evaluate('window.reportWhenHidden')
+    assert report and report['count']==3 and report['time']>0 and report['fps']>0,report
+    assert p.evaluate('af.lastImport')==report
     assert p.evaluate('af.photos.every(x=>x.lightMeter.ev.length===9&&x.lightMeter.key==="full")')
     p.evaluate("""()=>{
         for(const [i,x] of af.photos.entries())x.state={...x.state,Contrast2012:[21,-11,7][i],
